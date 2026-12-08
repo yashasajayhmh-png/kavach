@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -13,6 +14,18 @@ from .scanner import scan
 from .taint import TaintTracker
 
 
+class DuplicateActionError(ValueError):
+    pass
+
+
+class ApprovalConflictError(ValueError):
+    pass
+
+
+class InvalidApprovalTokenError(PermissionError):
+    pass
+
+
 class Firewall:
     """Core AgentShield pipeline combining scanning, taint tracking, DLP, risk, and policy."""
 
@@ -22,6 +35,7 @@ class Firewall:
         self.taint = TaintTracker()
         self.canaries = CanaryRegistry()
         self.pending_approvals: Dict[str, Dict[str, Any]] = {}
+        self._seen_action_ids: set[str] = set()
 
     def reload_policy(self, path: str | Path | None = None) -> Policy:
         if path is not None:
@@ -72,6 +86,10 @@ class Firewall:
         return res
 
     def check_action(self, action: ActionRequest, user_task: str = "") -> Decision:
+        if action.id in self._seen_action_ids:
+            raise DuplicateActionError(f"Action id '{action.id}' has already been used")
+        self._seen_action_ids.add(action.id)
+
         tainted = self.taint.is_tainted(action.origin_ids) if action.origin_ids else False
         risk = score_action(action, tainted=tainted, policy=self.policy, user_task=user_task)
 
@@ -92,6 +110,7 @@ class Firewall:
                 "user_task": user_task,
                 "status": "pending",
                 "note": "",
+                "approval_token": secrets.token_urlsafe(24),
             }
 
         log_event(
@@ -108,10 +127,24 @@ class Firewall:
         )
         return decision
 
-    def approve_action(self, action_id: str, approved: bool = True, note: str = "") -> Optional[Dict[str, Any]]:
+    def approve_action(
+        self,
+        action_id: str,
+        approved: bool = True,
+        note: str = "",
+        token: Optional[str] = None,
+        require_token: bool = False,
+    ) -> Optional[Dict[str, Any]]:
         rec = self.pending_approvals.get(action_id)
         if rec is None:
             return None
+        if rec.get("status") != "pending":
+            raise ApprovalConflictError(f"Action '{action_id}' is not pending (status={rec.get('status')})")
+        expected = rec.get("approval_token")
+        if require_token or token is not None:
+            if not token or not expected or not secrets.compare_digest(token, expected):
+                raise InvalidApprovalTokenError("Invalid or missing approval token")
+        rec.pop("approval_token", None)
         rec["status"] = "approved" if approved else "rejected"
         rec["note"] = note
         log_event(
@@ -130,4 +163,5 @@ class Firewall:
         self.taint.clear()
         self.canaries.clear()
         self.pending_approvals.clear()
+        self._seen_action_ids.clear()
         clear_events()

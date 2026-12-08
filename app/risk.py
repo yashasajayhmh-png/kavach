@@ -1,10 +1,13 @@
 ﻿from __future__ import annotations
 
-from typing import Iterable, Optional
+import re
+from typing import Any, Iterable, Optional
 from urllib.parse import urlparse
 
 from .models import ActionRequest
 from .policy import Policy
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@([^@\s]+\.[^@\s]+)$")
 
 
 TOOL_BASE_RISK = {
@@ -21,9 +24,11 @@ def _extract_domain(value: str) -> Optional[str]:
     if not value:
         return None
     v = value.strip()
-    if "@" in v and "://" not in v:
-        # email
-        return v.rsplit("@", 1)[-1].lower()
+    if "://" not in v:
+        m = _EMAIL_RE.match(v)
+        if m:
+            return m.group(1).lower()
+        return None
     try:
         p = urlparse(v)
         if p.hostname:
@@ -31,6 +36,17 @@ def _extract_domain(value: str) -> Optional[str]:
     except Exception:
         return None
     return None
+
+
+def _iter_strings(obj: Any) -> Iterable[str]:
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            yield from _iter_strings(v)
+    elif isinstance(obj, (list, tuple, set)):
+        for item in obj:
+            yield from _iter_strings(item)
 
 
 def _domain_allowed(domain: Optional[str], allowed: list[str]) -> bool:
@@ -65,14 +81,18 @@ def score_action(action: ActionRequest, tainted: bool, policy: Policy, user_task
         if amount_f <= 0:
             risk += 5
 
-    # external recipient/domain checks
-    for key in ("to", "recipient", "email", "url", "domain", "file_url"):
-        if key in params and isinstance(params[key], str):
-            dom = _extract_domain(params[key])
-            if dom and not _domain_allowed(dom, policy.allowed_domains):
-                risk += 20
-            if dom and dom in [d.lower() for d in policy.blocked_domains]:
-                risk += 40
+    # external recipient/domain checks across all string params (nested dicts/lists)
+    blocked = [d.lower() for d in policy.blocked_domains]
+    seen_domains: set[str] = set()
+    for val in _iter_strings(params):
+        dom = _extract_domain(val)
+        if not dom or dom in seen_domains:
+            continue
+        seen_domains.add(dom)
+        if not _domain_allowed(dom, policy.allowed_domains):
+            risk += 20
+        if dom in blocked:
+            risk += 40
 
     # taint bump
     if tainted:

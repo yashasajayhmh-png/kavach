@@ -80,9 +80,10 @@ def load_policy(path: str | Path) -> Policy:
 def decide(action: ActionRequest, tainted: bool, risk: int, policy: Policy) -> Decision:
     reasons: List[str] = []
     tool = action.tool
+    effective_tainted = tainted or (not action.origin_ids and tool in policy.privileged_tools)
 
     # hard rule: tainted + privileged => block
-    if tainted and tool in policy.privileged_tools:
+    if effective_tainted and tool in policy.privileged_tools:
         reasons.append("Blocked: untrusted/tainted content tried to trigger a privileged action.")
         reasons.append(f"Tool '{tool}' is privileged and origin is tainted.")
         return Decision(outcome="block", risk=max(risk, 90), reasons=reasons)
@@ -100,7 +101,7 @@ def decide(action: ActionRequest, tainted: bool, risk: int, policy: Policy) -> D
     if 40 <= risk <= 79:
         needs_approval = True
         reasons.append(f"Risk score {risk} requires approval.")
-    if tool in policy.privileged_tools and tainted is False and not needs_approval:
+    if tool in policy.privileged_tools and not effective_tainted and not needs_approval:
         # privileged but not explicitly listed - be safe
         needs_approval = True
         reasons.append(f"Privileged tool '{tool}' requires approval by default.")
