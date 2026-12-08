@@ -2,17 +2,17 @@
 """Run all AgentShield demo scenarios end-to-end."""
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
-import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.firewall import Firewall
-from app.scenarios import SCENARIOS, run_scenario
+from app.firewall import Firewall  # noqa: E402
+from app.scenarios import SCENARIOS, run_scenario  # noqa: E402
 
 
 def main() -> int:

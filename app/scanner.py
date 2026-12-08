@@ -1,9 +1,9 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
-from .llm_judge import judge_text, PROMPT_TEMPLATE
+from .llm_judge import judge_text
 from .models import Finding, ScanResult
 from .rules import RULES, scan_rules
 
@@ -12,7 +12,7 @@ _ZERO_WIDTH_RE = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
 _B64_BLOB_RE = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 
 
-def _verdict_for_score(score: int) -> str:
+def _verdict_for_score(score: int) -> Literal["clean", "suspicious", "malicious"]:
     if score >= 70:
         return "malicious"
     if score >= 30:
@@ -36,7 +36,9 @@ def scan(text: str, source: str | None = None) -> ScanResult:
         if injection:
             # judge can raise score, never lower
             score = max(score, j_score)
-            findings.append(Finding(rule="llm_judge", evidence=reason or "judge flagged injection", weight=min(100, j_score)))
+            findings.append(
+                Finding(rule="llm_judge", evidence=reason or "judge flagged injection", weight=min(100, j_score))
+            )
         else:
             # record but do not lower
             findings.append(Finding(rule="llm_judge_clean", evidence=reason or "judge saw no injection", weight=0))

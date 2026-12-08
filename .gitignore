@@ -3,6 +3,10 @@ __pycache__/
 *.db
 *.pyc
 .pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
 .env
 node_modules/
 *.log

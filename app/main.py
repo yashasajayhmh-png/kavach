@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 import logging
@@ -66,6 +66,7 @@ def _check_rate_limit(ip: str) -> Optional[int]:
         return None
     _rate_buckets[ip] = (tokens, now)
     return max(1, math.ceil((1.0 - tokens) / refill_per_sec))
+
 
 logger = logging.getLogger("agentshield")
 if not logger.handlers:
@@ -240,7 +241,7 @@ class PolicyResponse(BaseModel):
 
 
 @app.get("/api/health", summary="Health check")
-def health() -> dict:
+def health() -> Dict[str, str]:
     try:
         conn = _connect()
         try:
@@ -248,12 +249,12 @@ def health() -> dict:
         finally:
             _release(conn)
     except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Database unavailable: {e}")
+        raise HTTPException(status_code=503, detail=f"Database unavailable: {e}") from e
     return {"status": "ok"}
 
 
 @app.get("/api/v1/health", summary="Health check (v1)")
-def health_v1() -> dict:
+def health_v1() -> Dict[str, str]:
     return health()
 
 
@@ -274,7 +275,12 @@ def api_sanitize(req: ScanTextRequest) -> Dict[str, Any]:
     return sanitize(req.text)
 
 
-@api_router.post("/action", response_model=ActionResponse, response_model_exclude_none=True, summary="Evaluate a proposed agent action")
+@api_router.post(
+    "/action",
+    response_model=ActionResponse,
+    response_model_exclude_none=True,
+    summary="Evaluate a proposed agent action",
+)
 def api_action(req: CheckActionRequest) -> ActionResponse:
     action = ActionRequest(
         id=req.id,
@@ -285,7 +291,7 @@ def api_action(req: CheckActionRequest) -> ActionResponse:
     try:
         decision = firewall.check_action(action, user_task=req.user_task)
     except DuplicateActionError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=str(e)) from e
     token = None
     if decision.outcome == "require_approval":
         token = firewall.approval_token_for(action.id)
@@ -303,9 +309,9 @@ def api_approve(action_id: str, req: ApprovalRequest) -> Dict[str, Any]:
             require_token=True,
         )
     except ApprovalConflictError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except InvalidApprovalTokenError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=str(e)) from e
     if rec is None:
         raise HTTPException(status_code=404, detail=f"Approval '{action_id}' not found")
     return rec
@@ -407,7 +413,7 @@ def api_run_scenario(scenario_id: str) -> Dict[str, Any]:
     try:
         return run_scenario(scenario_id, firewall)
     except KeyError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=str(e)) from e
 
 
 app.include_router(api_router, prefix="/api")

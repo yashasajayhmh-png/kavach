@@ -1,10 +1,9 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, Iterable, Optional
 
 from .models import ContentItem, ScanResult, Source, TrustLevel
-
 
 DEFAULT_TRUST = {
     Source.user: TrustLevel.trusted,

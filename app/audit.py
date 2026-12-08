@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 import os
@@ -63,9 +63,7 @@ def init_db() -> None:
             )
             """
         )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_events_kind_id ON events(kind, id)"
-        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_events_kind_id ON events(kind, id)")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS approvals (
@@ -102,7 +100,7 @@ def log_event(kind: str, payload: Dict[str, Any]) -> int:
             (ts, kind, json.dumps(payload, ensure_ascii=False)),
         )
         conn.commit()
-        return int(cur.lastrowid)
+        return int(cur.lastrowid or 0)
     finally:
         _release(conn)
 
@@ -159,8 +157,7 @@ def aggregate_event_counts() -> Dict[str, Any]:
     conn = _connect()
     try:
         events_by_kind: Dict[str, int] = {
-            row["kind"]: int(row["n"])
-            for row in conn.execute("SELECT kind, COUNT(*) AS n FROM events GROUP BY kind")
+            row["kind"]: int(row["n"]) for row in conn.execute("SELECT kind, COUNT(*) AS n FROM events GROUP BY kind")
         }
         actions_by_outcome: Dict[str, int] = {
             row["outcome"]: int(row["n"])

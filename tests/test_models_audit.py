@@ -1,23 +1,22 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
-import os
-import sqlite3
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
-from app.models import ActionRequest, ContentItem, Decision, ScanResult, Source, TrustLevel
 from app import audit
+from app.models import ActionRequest, ContentItem, Decision, ScanResult, Source, TrustLevel
 
 
 def test_models_reject_bad_source():
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         ContentItem(id="1", source="nope", trust=TrustLevel.untrusted, text="x")  # type: ignore[arg-type]
 
 
 def test_models_reject_bad_verdict():
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         ScanResult(score=10, verdict="maybe", findings=[], layers_used=["rules"])  # type: ignore[arg-type]
 
 

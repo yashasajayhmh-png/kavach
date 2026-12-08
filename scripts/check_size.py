@@ -1,8 +1,8 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Check repo size (excluding .venv). Exits 1 if over 8 MB."""
 from __future__ import annotations
+
 import os
-import sys
 from pathlib import Path
 
 EXCLUDE_DIRS = {".venv", "__pycache__", ".pytest_cache", "node_modules"}

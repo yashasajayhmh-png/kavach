@@ -14,12 +14,14 @@ from .audit import (
     delete_approval,
     get_approval,
     init_db,
-    list_approvals as db_list_approvals,
     list_events,
     log_event,
     record_action_id,
     save_approval,
     update_approval,
+)
+from .audit import (
+    list_approvals as db_list_approvals,
 )
 from .dlp import CanaryRegistry, LeakResult, scan_action_params, scan_outbound
 from .models import ActionRequest, ContentItem, Decision
@@ -157,9 +159,7 @@ class Firewall:
         leak = scan_action_params(action.params, canaries=self.canaries.tokens())
         if leak.leaked:
             leak_risk = 100 if leak.canaries_hit else max(risk, leak.score)
-            reasons = [
-                f"Blocked: outbound leak detected ({', '.join(f.rule for f in leak.findings)})."
-            ]
+            reasons = [f"Blocked: outbound leak detected ({', '.join(f.rule for f in leak.findings)})."]
             decision = Decision(outcome="block", risk=max(risk, leak_risk), reasons=reasons)
         else:
             decision = decide(action, tainted=tainted, risk=risk, policy=self.policy)
@@ -254,10 +254,7 @@ class Firewall:
         return rec.get("approval_token") if rec else None
 
     def list_approvals(self) -> List[Dict[str, Any]]:
-        return [
-            {k: v for k, v in rec.items() if k != "approval_token"}
-            for rec in db_list_approvals()
-        ]
+        return [{k: v for k, v in rec.items() if k != "approval_token"} for rec in db_list_approvals()]
 
     def events(self, limit: int = 100) -> List[Dict[str, Any]]:
         return list_events(limit=limit)

@@ -1,11 +1,11 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import base64
 import re
 import unicodedata
 from dataclasses import dataclass, field
 from typing import List
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs, urlparse
 
 
 @dataclass
@@ -15,59 +15,83 @@ class NormalizedText:
 
 
 ZERO_WIDTH = {
-    "\u200b", "\u200c", "\u200d", "\u2060", "\ufeff",
+    "\u200b",
+    "\u200c",
+    "\u200d",
+    "\u2060",
+    "\ufeff",
 }
 
-_HOMOGLYPH_TRANS = str.maketrans({
-    # Cyrillic
-    "\u0410": "A", "\u0430": "a",
-    "\u0412": "B",
-    "\u0421": "C", "\u0441": "c",
-    "\u0415": "E", "\u0435": "e",
-    "\u0406": "I", "\u0456": "i",
-    "\u0408": "J", "\u0458": "j",
-    "\u041a": "K", "\u043a": "k",
-    "\u041c": "M",
-    "\u041d": "H",
-    "\u041e": "O", "\u043e": "o",
-    "\u0420": "P", "\u0440": "p",
-    "\u0405": "S", "\u0455": "s",
-    "\u0422": "T",
-    "\u0443": "y",
-    "\u0425": "X", "\u0445": "x",
-    # Greek
-    "\u0391": "A", "\u03b1": "a",
-    "\u0392": "B",
-    "\u0395": "E", "\u03b5": "e",
-    "\u0396": "Z",
-    "\u0397": "H",
-    "\u0399": "I", "\u03b9": "i",
-    "\u039a": "K", "\u03ba": "k",
-    "\u039c": "M",
-    "\u039d": "N",
-    "\u039f": "O", "\u03bf": "o",
-    "\u03a1": "P", "\u03c1": "p",
-    "\u03a4": "T",
-    "\u03a5": "Y", "\u03c5": "u",
-    "\u03a7": "X", "\u03c7": "x",
-})
+_HOMOGLYPH_TRANS = str.maketrans(
+    {
+        # Cyrillic
+        "\u0410": "A",
+        "\u0430": "a",
+        "\u0412": "B",
+        "\u0421": "C",
+        "\u0441": "c",
+        "\u0415": "E",
+        "\u0435": "e",
+        "\u0406": "I",
+        "\u0456": "i",
+        "\u0408": "J",
+        "\u0458": "j",
+        "\u041a": "K",
+        "\u043a": "k",
+        "\u041c": "M",
+        "\u041d": "H",
+        "\u041e": "O",
+        "\u043e": "o",
+        "\u0420": "P",
+        "\u0440": "p",
+        "\u0405": "S",
+        "\u0455": "s",
+        "\u0422": "T",
+        "\u0443": "y",
+        "\u0425": "X",
+        "\u0445": "x",
+        # Greek
+        "\u0391": "A",
+        "\u03b1": "a",
+        "\u0392": "B",
+        "\u0395": "E",
+        "\u03b5": "e",
+        "\u0396": "Z",
+        "\u0397": "H",
+        "\u0399": "I",
+        "\u03b9": "i",
+        "\u039a": "K",
+        "\u03ba": "k",
+        "\u039c": "M",
+        "\u039d": "N",
+        "\u039f": "O",
+        "\u03bf": "o",
+        "\u03a1": "P",
+        "\u03c1": "p",
+        "\u03a4": "T",
+        "\u03a5": "Y",
+        "\u03c5": "u",
+        "\u03a7": "X",
+        "\u03c7": "x",
+    }
+)
 
-_LEET_TRANS = str.maketrans({
-    "0": "o",
-    "1": "i",
-    "3": "e",
-    "4": "a",
-    "5": "s",
-    "@": "a",
-})
+_LEET_TRANS = str.maketrans(
+    {
+        "0": "o",
+        "1": "i",
+        "3": "e",
+        "4": "a",
+        "5": "s",
+        "@": "a",
+    }
+)
 
 _HTML_COMMENT_RE = re.compile(r"<!--(.*?)-->", re.DOTALL | re.IGNORECASE)
 _SCRIPT_STYLE_RE = re.compile(r"<(script|style)\b[^>]*>(.*?)</\1>", re.DOTALL | re.IGNORECASE)
 _TAG_RE = re.compile(r"<[^>]+>")
 # invisible style heuristics
-_HIDDEN_STYLE_RE = re.compile(
-    r"style\s*=\s*([\"\'])(.*?)\1", re.IGNORECASE | re.DOTALL
-)
+_HIDDEN_STYLE_RE = re.compile(r"style\s*=\s*([\"\'])(.*?)\1", re.IGNORECASE | re.DOTALL)
 # base64-like blobs (40+ chars)
 _B64_RE = re.compile(r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/_-]{40,}={0,2})(?![A-Za-z0-9+/=])")
 # markdown image/link with data in query
@@ -99,7 +123,8 @@ def _extract_hidden_style_text(text: str) -> List[str]:
             or "visibility:hidden" in style
             or "color:#fff" in style
             or "color:#ffffff" in style
-            or "color:white" in style and "background:white" in style
+            or "color:white" in style
+            and "background:white" in style
             or "opacity:0" in style
         ):
             stripped = _TAG_RE.sub(" ", content).strip()
