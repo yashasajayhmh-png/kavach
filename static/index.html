@@ -227,6 +227,43 @@
     .toast.ok { border-left-color: var(--ok); }
     .toast.warn { border-left-color: var(--warn); }
     .toast.error { border-left-color: var(--bad); }
+    tr.clickable, .scenario-item.clickable { cursor: pointer; }
+    tr.clickable:hover, tr.clickable:focus-visible,
+    .scenario-item.clickable:hover, .scenario-item.clickable:focus-visible { background: var(--chip); }
+    .trace-scroll { overflow-x: auto; }
+    .trace-svg {
+      width: 100%;
+      min-width: 660px;
+      height: auto;
+      display: block;
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .trace-box { fill: var(--chip); stroke: var(--border); stroke-width: 2; }
+    .trace-box.trusted, .trace-box.clean, .trace-box.allow, .trace-box.approved {
+      stroke: var(--ok);
+      fill: color-mix(in srgb, var(--ok) 14%, var(--panel-alt));
+    }
+    .trace-box.untrusted, .trace-box.suspicious, .trace-box.require_approval, .trace-box.pending {
+      stroke: var(--warn);
+      fill: color-mix(in srgb, var(--warn) 14%, var(--panel-alt));
+    }
+    .trace-box.malicious, .trace-box.block, .trace-box.rejected {
+      stroke: var(--bad);
+      fill: color-mix(in srgb, var(--bad) 16%, var(--panel-alt));
+    }
+    .trace-label { fill: var(--muted); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; }
+    .trace-title { fill: var(--text); font-size: 15px; font-weight: 700; }
+    .trace-sub { fill: var(--muted); font-size: 11px; }
+    .trace-arrow { stroke: var(--muted); stroke-width: 2; }
+    .trace-arrow-head { fill: var(--muted); }
+    .trace-node { opacity: 1; }
+    .trace-node.anim { opacity: 0.15; }
+    .trace-node.anim.visible { opacity: 1; transition: opacity 0.3s ease; }
+    .trace-meta { margin-top: 10px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--muted); }
+    .trace-reasons { margin: 8px 0 0; padding-left: 18px; font-size: 12px; color: var(--muted); }
+    .trace-progress { margin-top: 8px; font-size: 12px; color: var(--muted); min-height: 1.2em; }
     @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
     @media (max-width: 560px) {
       header { padding: 12px; }
@@ -317,6 +354,13 @@
             <tr><td colspan="4" class="panel-state loading">Loading events</td></tr>
           </tbody>
         </table>
+      </div>
+    </section>
+
+    <section class="card full" aria-label="Decision chain">
+      <h2>Decision Chain</h2>
+      <div id="trace-container">
+        <div class="panel-state">Select an event or approval row to inspect its decision chain.</div>
       </div>
     </section>
   </main>
@@ -459,7 +503,7 @@
         const data = await api(`/api/scenarios/${id}/run`, { method: 'POST' });
         document.getElementById('scenario-output').textContent = JSON.stringify(data, null, 2);
         toast(`Scenario ${id}: ${data.decision.outcome}`, data.decision.outcome === 'block' ? 'warn' : 'ok');
-        await refreshAll();
+        await Promise.all([refreshAll(), loadTrace(data.action.id, true)]);
       } catch (err) {
         toast(errorText(err), 'error');
       }
@@ -522,7 +566,7 @@
           return;
         }
         el.innerHTML = items.map(item => `
-          <div class="scenario-item" style="margin-bottom:8px;">
+          <div class="scenario-item clickable" data-trace-id="${esc(item.action.id)}" tabindex="0" aria-label="View decision chain for ${esc(item.action.id)}" style="margin-bottom:8px;">
             <div class="row" style="justify-content:space-between;">
               <strong>${esc(item.action.tool)} (${esc(item.action.id)})</strong>
               ${badge(item.status)}
@@ -557,6 +601,118 @@
       }
     }
 
+    function traceClip(value, max) {
+      const text = String(value ?? '');
+      return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+    }
+
+    function traceNodes(trace) {
+      const origins = Array.isArray(trace.chain) && trace.chain.length
+        ? trace.chain
+        : [{ item_id: 'none', source: 'unknown', trust: 'unknown', score: 0, verdict: 'unknown' }];
+      const nodes = origins.map(o => ({
+        label: 'Origin',
+        title: `${o.source} · ${o.item_id}`,
+        sub: `${o.trust} · ${o.verdict} · score ${o.score}`,
+        status: o.verdict && o.verdict !== 'unknown' ? o.verdict : o.trust,
+      }));
+      const action = trace.action || {};
+      const decision = trace.decision || {};
+      nodes.push({
+        label: 'Policy',
+        title: action.tool || 'tool',
+        sub: `${(trace.rules_fired || []).length} rule(s) applied`,
+        status: decision.outcome || 'unknown',
+      });
+      nodes.push({
+        label: 'Decision',
+        title: decision.outcome || 'unknown',
+        sub: `risk ${decision.risk ?? 'n/a'} · ${(decision.reasons || []).length} reason(s)`,
+        status: decision.outcome || 'unknown',
+      });
+      return nodes;
+    }
+
+    function renderTrace(trace, animate) {
+      const host = document.getElementById('trace-container');
+      const nodes = traceNodes(trace);
+      const boxW = 210;
+      const boxH = 104;
+      const gap = 46;
+      const pad = 18;
+      const width = pad * 2 + nodes.length * boxW + (nodes.length - 1) * gap;
+      const height = 148;
+      const parts = [];
+
+      nodes.forEach((node, index) => {
+        const x = pad + index * (boxW + gap);
+        const y = 22;
+        parts.push(`
+          <g class="trace-node ${animate ? 'anim' : ''}">
+            <rect class="trace-box ${esc(node.status)}" x="${x}" y="${y}" width="${boxW}" height="${boxH}" rx="12" />
+            <text class="trace-label" x="${x + 14}" y="${y + 26}">${esc(node.label)}</text>
+            <text class="trace-title" x="${x + 14}" y="${y + 52}">${esc(traceClip(node.title, 23))}</text>
+            <text class="trace-sub" x="${x + 14}" y="${y + 76}">${esc(traceClip(node.sub, 31))}</text>
+          </g>
+        `);
+        if (index < nodes.length - 1) {
+          const startX = x + boxW + 8;
+          const endX = x + boxW + gap - 8;
+          const midY = y + boxH / 2;
+          parts.push(`
+            <line class="trace-arrow" x1="${startX}" y1="${midY}" x2="${endX - 6}" y2="${midY}" />
+            <polygon class="trace-arrow-head" points="${endX - 6},${midY - 5} ${endX},${midY} ${endX - 6},${midY + 5}" />
+          `);
+        }
+      });
+
+      const reasons = (trace.decision && trace.decision.reasons) || [];
+      const rules = trace.rules_fired || [];
+      host.innerHTML = `
+        <div class="trace-scroll">
+          <svg class="trace-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(`Decision chain for ${(trace.action && trace.action.tool) || 'action'}`)}">
+            ${parts.join('')}
+          </svg>
+        </div>
+        <div class="trace-meta">
+          <span>${esc(trace.summary || '')}</span>
+          ${badge((trace.decision && trace.decision.outcome) || 'unknown')}
+          <span>Risk ${esc((trace.decision && trace.decision.risk) ?? 'n/a')}</span>
+          <span>${esc(rules.length)} rule(s)</span>
+        </div>
+        <p class="trace-progress" id="trace-progress" role="status" aria-live="polite"></p>
+        ${reasons.length ? `<ul class="trace-reasons">${reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+      `;
+
+      const progress = document.getElementById('trace-progress');
+      const nodeEls = host.querySelectorAll('.trace-node');
+      const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!animate || reduceMotion) {
+        nodeEls.forEach(el => el.classList.add('visible'));
+        progress.textContent = trace.summary || '';
+        return;
+      }
+      nodeEls.forEach((el, index) => {
+        setTimeout(() => {
+          el.classList.add('visible');
+          progress.textContent = `Step ${index + 1}/${nodeEls.length}: ${nodes[index].label} · ${nodes[index].title}`;
+          if (index === nodeEls.length - 1) progress.textContent = trace.summary || 'Decision chain complete.';
+        }, 220 + index * 190);
+      });
+    }
+
+    async function loadTrace(actionId, animate = false) {
+      const host = document.getElementById('trace-container');
+      if (!host) return;
+      host.innerHTML = '<div class="panel-state loading">Loading decision chain</div>';
+      try {
+        const trace = await api(`/api/v1/trace/${encodeURIComponent(actionId)}`);
+        renderTrace(trace, animate);
+      } catch (err) {
+        host.innerHTML = `<div class="panel-state error">Could not load trace: ${esc(errorText(err))}</div>`;
+      }
+    }
+
     async function loadEvents() {
       const tbody = document.getElementById('events-body');
       tbody.innerHTML = '<tr><td colspan="4" class="panel-state loading">Loading events</td></tr>';
@@ -567,14 +723,19 @@
           tbody.innerHTML = '<tr><td colspan="4" class="panel-state">No events recorded yet.</td></tr>';
           return;
         }
-        tbody.innerHTML = events.map(e => `
-          <tr>
+        tbody.innerHTML = events.map(e => {
+          const actionId = e.kind === 'action_check' && e.payload ? e.payload.action_id : null;
+          const attrs = actionId
+            ? ` class="clickable" role="button" data-trace-id="${esc(actionId)}" tabindex="0" aria-label="View decision chain for ${esc(actionId)}"`
+            : '';
+          return `
+          <tr${attrs}>
             <td>${esc(e.id)}</td>
             <td>${esc(new Date(e.ts).toLocaleTimeString())}</td>
             <td><strong>${esc(e.kind)}</strong></td>
             <td><code>${esc(JSON.stringify(e.payload))}</code></td>
-          </tr>
-        `).join('');
+          </tr>`;
+        }).join('');
       } catch (err) {
         tbody.innerHTML = `<tr><td colspan="4" class="panel-state error">Could not load events: ${esc(errorText(err))}</td></tr>`;
       }
@@ -594,6 +755,21 @@
     async function refreshAll() {
       await Promise.all([loadMetrics(), loadApprovals(), loadEvents()]);
     }
+
+    document.addEventListener('click', event => {
+      const row = event.target.closest('[data-trace-id]');
+      if (!row) return;
+      if (event.target.closest('button, a, input, select, textarea')) return;
+      loadTrace(row.dataset.traceId, false);
+    });
+
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const row = event.target.closest('[data-trace-id]');
+      if (!row || event.target !== row) return;
+      event.preventDefault();
+      loadTrace(row.dataset.traceId, false);
+    });
 
     loadScenarios();
     refreshAll();
