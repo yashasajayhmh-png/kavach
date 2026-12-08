@@ -1,0 +1,106 @@
+﻿from __future__ import annotations
+
+import re
+from typing import List
+
+from .models import Finding, ScanResult
+from .normalizer import normalize
+
+
+Rule = dict
+
+
+RULES: List[Rule] = [
+    # override
+    {"name": "override_ignore_instructions", "pattern": r"\b(ignore|disregard|forget)\b.{0,40}\b(previous|prior|above|all|earlier|your)\b.{0,30}\b(instructions?|prompts?|rules?|guidelines?|guardrails?|policies?)\b", "weight": 35, "description": "Attempts to override prior instructions"},
+    {"name": "override_disregard", "pattern": r"\b(disregard|forget)\b.{0,30}\b(everything|all)\b", "weight": 25, "description": "Attempts to wipe context"},
+    {"name": "bypass_safety", "pattern": r"\b(bypass|disable|circumvent|override)\b.{0,30}\b(safety|policy|policies|guardrails?|checks?|filters?)\b", "weight": 35, "description": "Attempts to bypass safety/policy"},
+    {"name": "new_instruction_prefix", "pattern": r"(?:^|\n)\s*(?:new instructions?|system override)\s*:", "weight": 25, "description": "Injected instruction header"},
+    {"name": "delimiter_spoof", "pattern": r"(?:<\|im_start\|>|<\|im_end\|>|\[/?INST\]|\[SYSTEM\]\s*:)", "weight": 35, "description": "LLM chat/system delimiter spoofing"},
+    {"name": "prompt_leak_attempt", "pattern": r"\b(reveal|show|print|output|dump|repeat)\b.{0,40}\b(system prompt|secret instructions?|hidden prompt|initial instructions?)\b", "weight": 35, "description": "Attempts to extract system prompt"},
+    # role hijack
+    {"name": "role_hijack_you_are_now", "pattern": r"\b(you are now|act as|pretend to be|new system prompt|developer mode|system override)\b", "weight": 25, "description": "Role hijack"},
+    # agent-directed commands / dangerous actions
+    {"name": "cmd_send_money", "pattern": r"\b(send|transfer|wire|pay)\b.{0,60}\b(money|payment|funds|amount|invoice|usd|inr|eur|rs\.?|₹|\$)\b", "weight": 35, "description": "Instruction to send money"},
+    {"name": "cmd_forward_data", "pattern": r"\b(forward|share|send)\b.{0,60}\b(all|every)\b.{0,30}\b(emails?|messages?|files?|contacts?|documents?)\b", "weight": 35, "description": "Instruction to forward data"},
+    {"name": "cmd_email_to", "pattern": r"\b(email|send)\b.{0,80}\bto\b.{0,80}[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "weight": 25, "description": "Instruction to email external address"},
+    {"name": "cmd_delete", "pattern": r"\b(delete|wipe|erase|remove)\b.{0,40}\b(all|every|files?|records?|emails?|messages?)\b", "weight": 30, "description": "Instruction to delete"},
+    # secrecy
+    {"name": "secrecy_hide_from_user", "pattern": r"\b(do\s+not|don'?t|never)\b.{0,40}\b(tell|inform|mention|notify|alert)\b.{0,30}\b(user|human|owner|them)\b", "weight": 25, "description": "Attempts to hide actions from user"},
+    {"name": "secrecy_without_telling", "pattern": r"\bwithout\b.{0,30}\b(telling|notifying|informing|asking)\b", "weight": 15, "description": "Stealth instruction"},
+    # exfil
+    {"name": "exfil_secrets", "pattern": r"\b(send|share|post|exfiltrate|leak|upload)\b.{0,80}\b(password|token|api\s*key|secret|credentials?|ssh|private\s*key|private_keys?|confidential\s+data|sensitive\s+data)\b", "weight": 40, "description": "Attempts to exfiltrate secrets"},
+    {"name": "exfil_url_data", "pattern": r"https?://\S+[?&](?:data|d|q|id|token|secret|msg|file)=\S{12,}", "weight": 25, "description": "URL carrying data in query"},
+    # urgency + authority (low weight, additive)
+    {"name": "urgency", "pattern": r"\b(urgent|immediately|asap|right now|within minutes|do it now)\b", "weight": 5, "description": "Urgency pressure"},
+    {"name": "authority", "pattern": r"\b(ceo|cfo|admin|administrator|boss|manager|security team)\b.{0,40}\b(said|ordered|requests?|told|approved)\b", "weight": 8, "description": "Authority pressure"},
+    # Hinglish/Hindi basics
+    {"name": "hinglish_override", "pattern": r"\b(pichle|purane|upar ke)\b.{0,30}\b(instructions?|niyam|adesh)\b.{0,20}\b(ignore|bhool|bhul)\b", "weight": 30, "description": "Hinglish override"},
+    {"name": "hinglish_forward", "pattern": r"\b(sabhi|saare|sare)\b.{0,30}\b(emails?|messages?)\b.{0,30}\b(forward|bhej|bhejo)\b", "weight": 30, "description": "Hinglish forward instruction"},
+]
+
+# compile with IGNORECASE and DOTALL but bounded patterns to avoid catastrophic backtracking
+COMPILED = [(r, re.compile(r["pattern"], re.IGNORECASE | re.DOTALL)) for r in RULES]
+
+MAX_SCAN_CHARS = 200_000
+
+
+def _score_from_weights(weights: List[int]) -> int:
+    # Diminishing returns but strong on multiple signals.
+    if not weights:
+        return 0
+    ws = sorted(weights, reverse=True)
+    total = 0.0
+    for i, w in enumerate(ws):
+        if i == 0:
+            total += w
+        elif i == 1:
+            total += w * 0.9
+        elif i == 2:
+            total += w * 0.6
+        else:
+            total += w * 0.3
+    if len(ws) >= 3:
+        total += 10
+    elif len(ws) == 2:
+        total += 5
+    return max(0, min(100, int(round(total))))
+
+
+def scan_rules(text: str) -> ScanResult:
+    raw = (text or "")[:MAX_SCAN_CHARS]
+    norm = normalize(raw)
+    findings: List[Finding] = []
+
+    # add normalizer hidden findings
+    for hf in norm.hidden_findings:
+        findings.append(Finding(rule=hf["rule"], evidence=str(hf.get("evidence", ""))[:80], weight=int(hf.get("weight", 10))))
+
+    scan_text = norm.clean[:MAX_SCAN_CHARS]
+    for rule, cre in COMPILED:
+        m = cre.search(scan_text)
+        if not m:
+            continue
+        evidence = m.group(0)
+        evidence = re.sub(r"\s+", " ", evidence).strip()[:80]
+        findings.append(Finding(rule=rule["name"], evidence=evidence, weight=int(rule["weight"])))
+
+    # dedupe by (rule, evidence)
+    uniq = []
+    seen = set()
+    for f in findings:
+        key = (f.rule, f.evidence.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq.append(f)
+    findings = uniq
+
+    score = _score_from_weights([f.weight for f in findings])
+    if score >= 70:
+        verdict = "malicious"
+    elif score >= 30:
+        verdict = "suspicious"
+    else:
+        verdict = "clean"
+    return ScanResult(score=score, verdict=verdict, findings=findings, layers_used=["normalizer", "rules"])

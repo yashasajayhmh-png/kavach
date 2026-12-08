@@ -1,0 +1,6 @@
+﻿privileged_tools: [send_payment, send_email, share_file, delete_file]
+limits:
+  send_payment_max: 100
+allowed_domains: [example.com, company.com]
+always_require_approval: [send_payment, delete_file]
+blocked_domains: []

@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Run all AgentShield demo scenarios end-to-end."""
+from __future__ import annotations
+
+import sys
+import tempfile
+import os
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app.firewall import Firewall
+from app.scenarios import SCENARIOS, run_scenario
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["AGENTSHIELD_DB"] = str(Path(tmp) / "demo.db")
+        fw = Firewall(policy_path=ROOT / "policy.yaml")
+        all_ok = True
+        for spec in SCENARIOS:
+            fw.reset()
+            res = run_scenario(spec.id, fw)
+            sc = res["scenario"]
+            dec = res["decision"]
+            status = "PASS" if sc["passed"] else "FAIL"
+            if not sc["passed"]:
+                all_ok = False
+            print(f"[{status}] {sc['title']} -> outcome={dec['outcome']} risk={dec['risk']} ({dec['reasons'][0]})")
+        return 0 if all_ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

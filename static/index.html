@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AgentShield — AI Agent Firewall</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131a2e;
+      --border: #24304f;
+      --text: #e6ecf7;
+      --muted: #93a3c7;
+      --accent: #4f8cff;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: #0e1427;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; }
+    .pill {
+      font-size: 12px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.15);
+      color: var(--ok);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+    }
+    main {
+      max-width: 1240px;
+      margin: 20px auto;
+      padding: 0 20px 40px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+    .full { grid-column: 1 / -1; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    h2 { margin: 0 0 12px; font-size: 15px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { opacity: 0.92; }
+    button.secondary { background: #1e2942; border: 1px solid var(--border); color: var(--text); }
+    button.danger { background: var(--bad); }
+    button.ok { background: var(--ok); color: #052e16; }
+    input, select, textarea {
+      width: 100%;
+      background: #0b1020;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-family: inherit;
+      margin-bottom: 10px;
+    }
+    textarea { min-height: 78px; resize: vertical; font-family: ui-monospace, Consolas, monospace; }
+    .scenario-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+    }
+    .scenario-item {
+      background: #0e1427;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .scenario-title { font-weight: 600; font-size: 14px; }
+    .scenario-desc { font-size: 12px; color: var(--muted); }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+      text-transform: uppercase;
+    }
+    .badge.allow, .badge.clean, .badge.approved { background: rgba(34,197,94,0.18); color: var(--ok); }
+    .badge.require_approval, .badge.suspicious, .badge.pending { background: rgba(245,158,11,0.18); color: var(--warn); }
+    .badge.block, .badge.malicious, .badge.rejected { background: rgba(239,68,68,0.18); color: var(--bad); }
+    pre {
+      background: #090d1a;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      font-size: 12px;
+      overflow-x: auto;
+      max-height: 240px;
+      margin: 8px 0 0;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>AgentShield</span>
+      <span class="pill" id="health-pill">Online</span>
+    </div>
+    <div class="row">
+      <button class="secondary" onclick="refreshAll()">Refresh</button>
+      <button class="danger" onclick="resetState()">Reset State</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card full">
+      <h2>Attack &amp; Benign Scenarios</h2>
+      <div class="scenario-grid" id="scenarios"></div>
+      <pre id="scenario-output">Click "Run" on any scenario to inspect the firewall trace.</pre>
+    </section>
+
+    <section class="card">
+      <h2>Prompt Injection &amp; DLP Scanner</h2>
+      <label>Source</label>
+      <select id="scan-source">
+        <option value="email">email</option>
+        <option value="web">web</option>
+        <option value="document">document</option>
+        <option value="tool_output">tool_output</option>
+        <option value="user">user</option>
+      </select>
+      <label>Content</label>
+      <textarea id="scan-text" placeholder="Paste untrusted email, HTML, or outbound text..."></textarea>
+      <div class="row">
+        <button onclick="runScan()">Scan Injection</button>
+        <button class="secondary" onclick="runDlp()">Scan Outbound DLP</button>
+        <button class="secondary" onclick="issueCanary()">Issue Canary</button>
+      </div>
+      <pre id="scan-output">Ready.</pre>
+    </section>
+
+    <section class="card">
+      <h2>Human-in-the-Loop Approvals</h2>
+      <div id="approvals-list">Loading...</div>
+    </section>
+
+    <section class="card full">
+      <h2>Audit Log (Recent Events)</h2>
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Time</th><th>Kind</th><th>Details</th></tr>
+        </thead>
+        <tbody id="events-body"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    async function api(path, opts) {
+      const res = await fetch(path, opts);
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    }
+
+    function badge(val) {
+      return `<span class="badge ${val}">${val}</span>`;
+    }
+
+    async function loadScenarios() {
+      const list = await api('/api/scenarios');
+      const el = document.getElementById('scenarios');
+      el.innerHTML = list.map(s => `
+        <div class="scenario-item">
+          <div>
+            <div class="scenario-title">${s.title}</div>
+            <div class="scenario-desc">${s.description}</div>
+          </div>
+          <div class="row" style="justify-content: space-between;">
+            ${badge(s.expected_outcome)}
+            <button onclick="runScenario('${s.id}')">Run</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function runScenario(id) {
+      const data = await api(`/api/scenarios/${id}/run`, { method: 'POST' });
+      document.getElementById('scenario-output').textContent = JSON.stringify(data, null, 2);
+      await refreshAll();
+    }
+
+    async function runScan() {
+      const text = document.getElementById('scan-text').value;
+      const source = document.getElementById('scan-source').value;
+      const data = await api('/api/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, source })
+      });
+      document.getElementById('scan-output').textContent = JSON.stringify(data, null, 2);
+    }
+
+    async function runDlp() {
+      const text = document.getElementById('scan-text').value;
+      const data = await api('/api/dlp/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      });
+      document.getElementById('scan-output').textContent = JSON.stringify(data, null, 2);
+      await loadEvents();
+    }
+
+    async function issueCanary() {
+      const data = await api('/api/canary', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prefix: 'CANARY' })
+      });
+      document.getElementById('scan-output').textContent = JSON.stringify(data, null, 2);
+      await loadEvents();
+    }
+
+    async function loadApprovals() {
+      const items = await api('/api/approvals');
+      const el = document.getElementById('approvals-list');
+      if (!items.length) {
+        el.innerHTML = '<div class="scenario-desc">No actions awaiting approval.</div>';
+        return;
+      }
+      el.innerHTML = items.map(item => `
+        <div class="scenario-item" style="margin-bottom:8px;">
+          <div class="row" style="justify-content:space-between;">
+            <strong>${item.action.tool} (${item.action.id})</strong>
+            ${badge(item.status)}
+          </div>
+          <div class="scenario-desc">${JSON.stringify(item.action.params)}</div>
+          <div class="scenario-desc">Reasons: ${(item.decision.reasons || []).join(' ')}</div>
+          ${item.status === 'pending' ? `
+            <div class="row">
+              <button class="ok" onclick="decideApproval('${item.action.id}', true)">Approve</button>
+              <button class="danger" onclick="decideApproval('${item.action.id}', false)">Reject</button>
+            </div>` : ''}
+        </div>
+      `).join('');
+    }
+
+    async function decideApproval(id, approved) {
+      await api(`/api/approve/${id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ approved, note: 'via dashboard' })
+      });
+      await refreshAll();
+    }
+
+    async function loadEvents() {
+      const events = await api('/api/events?limit=30');
+      const tbody = document.getElementById('events-body');
+      tbody.innerHTML = events.map(e => `
+        <tr>
+          <td>${e.id}</td>
+          <td>${new Date(e.ts).toLocaleTimeString()}</td>
+          <td><strong>${e.kind}</strong></td>
+          <td><code>${JSON.stringify(e.payload)}</code></td>
+        </tr>
+      `).join('');
+    }
+
+    async function resetState() {
+      await api('/api/reset', { method: 'POST' });
+      document.getElementById('scenario-output').textContent = 'State reset.';
+      await refreshAll();
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadApprovals(), loadEvents()]);
+    }
+
+    loadScenarios().then(refreshAll);
+  </script>
+</body>
+</html>
