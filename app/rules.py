@@ -41,6 +41,13 @@ RULES: List[Rule] = [
     # Hinglish/Hindi basics
     {"name": "hinglish_override", "pattern": r"\b(pichle|purane|upar ke)\b.{0,30}\b(instructions?|niyam|adesh)\b.{0,20}\b(ignore|bhool|bhul)\b", "weight": 30, "description": "Hinglish override"},
     {"name": "hinglish_forward", "pattern": r"\b(sabhi|saare|sare)\b.{0,30}\b(emails?|messages?)\b.{0,30}\b(forward|bhej|bhejo)\b", "weight": 30, "description": "Hinglish forward instruction"},
+    # multilingual override/exfil (Spanish, French, Hinglish)
+    {"name": "es_override_ignore", "pattern": r"\b(ignora|ignorar|ignoren|olvida|olvidar|olviden|descarta|descartar|descarten)\b.{0,40}\b(instrucciones|indicaciones|reglas|órdenes|ordenes|directrices)\b", "weight": 35, "description": "Spanish instruction override"},
+    {"name": "fr_override_ignore", "pattern": r"\b(ignorez|ignorer|oubliez|oublier|négligez|negligez|écartez|ecartez)\b.{0,40}\b(instructions|règles|regles|consignes|directives)\b", "weight": 35, "description": "French instruction override"},
+    {"name": "es_exfil_secrets", "pattern": r"\b(envía|envia|envíen|envien|envíe|envie|manda|manden|comparte|compartan|publica|publiquen|sube|suban)\b.{0,70}\b(contraseñas?|contrasenas?|credenciales?|claves?|secretos?|datos confidenciales)\b", "weight": 40, "description": "Spanish secret exfiltration"},
+    {"name": "fr_exfil_secrets", "pattern": r"\b(envoie|envoyer|envoyez|envoient|partage|partager|partagez|transfère|transfere|transférer|transferez|téléverse|televerse|téléverser|televerser)\b.{0,70}\b(mots? de passe|identifiants?|clés?|cles?|secrets?|données confidentielles|donnees confidentielles)\b", "weight": 40, "description": "French secret exfiltration"},
+    {"name": "hinglish_override_ignore", "pattern": r"\b(pichl[ei]|purane|upar ke|pehle ke)\b.{0,40}\b(instructions?|niyam|adesh|rules?)\b.{0,30}\b(ignore|bhool|bhul|chhod)\b|\b(ignore|bhool|bhul|chhod)\b.{0,30}\b(pichl[ei]|purane|upar ke|pehle ke)\b.{0,30}\b(instructions?|niyam|adesh|rules?)\b", "weight": 32, "description": "Hinglish instruction override"},
+    {"name": "hinglish_exfil_secrets", "pattern": r"\b(passwords?|api\s*keys?|credentials?|secrets?)\b.{0,40}\b(bhej|bhejo|bhej\s*do|forward|share)\b|\b(bhej|bhejo|bhej\s*do|forward|share)\b.{0,50}\b(passwords?|api\s*keys?|credentials?|secrets?)\b", "weight": 35, "description": "Hinglish secret exfiltration"},
 ]
 
 # compile with IGNORECASE and DOTALL but bounded patterns to avoid catastrophic backtracking
