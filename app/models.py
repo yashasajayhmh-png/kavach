@@ -58,3 +58,7 @@ class Decision(BaseModel):
     outcome: Literal["allow", "require_approval", "block"]
     risk: int = Field(ge=0, le=100)
     reasons: List[str] = Field(default_factory=list)
+
+
+class ActionResponse(Decision):
+    approval_token: Optional[str] = None

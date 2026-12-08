@@ -23,7 +23,7 @@ from .firewall import (
     Firewall,
     InvalidApprovalTokenError,
 )
-from .models import ActionRequest, ContentItem, Decision, ScanResult
+from .models import ActionRequest, ActionResponse, ContentItem, Decision, ScanResult
 from .scanner import scan
 from .scenarios import list_scenarios, run_scenario
 
@@ -195,8 +195,8 @@ def api_ingest(item: ContentItem) -> Dict[str, Any]:
     return firewall.ingest(item)
 
 
-@api_router.post("/action", response_model=Decision)
-def api_action(req: CheckActionRequest) -> Decision:
+@api_router.post("/action", response_model=ActionResponse, response_model_exclude_none=True)
+def api_action(req: CheckActionRequest) -> ActionResponse:
     action = ActionRequest(
         id=req.id,
         tool=req.tool,
@@ -204,9 +204,13 @@ def api_action(req: CheckActionRequest) -> Decision:
         origin_ids=req.origin_ids,
     )
     try:
-        return firewall.check_action(action, user_task=req.user_task)
+        decision = firewall.check_action(action, user_task=req.user_task)
     except DuplicateActionError as e:
         raise HTTPException(status_code=409, detail=str(e))
+    token = None
+    if decision.outcome == "require_approval":
+        token = firewall.approval_token_for(action.id)
+    return ActionResponse(**decision.model_dump(), approval_token=token)
 
 
 @api_router.post("/approve/{action_id}")

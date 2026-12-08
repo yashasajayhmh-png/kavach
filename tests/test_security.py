@@ -36,12 +36,14 @@ def test_reused_action_id_returns_409_and_double_approve_409(client):
     r1 = client.post("/api/action", headers=headers, json=action_payload)
     assert r1.status_code == 200
     assert r1.json()["outcome"] == "require_approval"
+    token = r1.json()["approval_token"]
+    assert token
 
     r_dup = client.post("/api/action", headers=headers, json=action_payload)
     assert r_dup.status_code == 409
 
     approvals = client.get("/api/approvals", headers=headers).json()
-    token = approvals[0]["approval_token"]
+    assert "approval_token" not in approvals[0]
 
     assert client.post("/api/approve/dup_act_1", headers=headers, json={"approved": True}).status_code == 403
     assert (

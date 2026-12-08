@@ -199,8 +199,15 @@ class Firewall:
         )
         return updated
 
+    def approval_token_for(self, action_id: str) -> Optional[str]:
+        rec = self.pending_approvals.get(action_id)
+        return rec.get("approval_token") if rec else None
+
     def list_approvals(self) -> List[Dict[str, Any]]:
-        return db_list_approvals()
+        return [
+            {k: v for k, v in rec.items() if k != "approval_token"}
+            for rec in db_list_approvals()
+        ]
 
     def events(self, limit: int = 100) -> List[Dict[str, Any]]:
         return list_events(limit=limit)

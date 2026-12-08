@@ -299,18 +299,20 @@
           <div class="scenario-desc">Reasons: ${esc((item.decision.reasons || []).join(' '))}</div>
           ${item.status === 'pending' ? `
             <div class="row">
-              <button class="ok" onclick="decideApproval('${esc(item.action.id)}', true, '${esc(item.approval_token || '')}')">Approve</button>
-              <button class="danger" onclick="decideApproval('${esc(item.action.id)}', false, '${esc(item.approval_token || '')}')">Reject</button>
+              <button class="ok" onclick="decideApproval('${esc(item.action.id)}', true)">Approve</button>
+              <button class="danger" onclick="decideApproval('${esc(item.action.id)}', false)">Reject</button>
             </div>` : ''}
         </div>
       `).join('');
     }
 
-    async function decideApproval(id, approved, token) {
+    async function decideApproval(id, approved) {
+      const token = window.prompt('Paste the one-time approval token returned by /api/action:') || '';
+      if (!token) return;
       await api(`/api/approve/${id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approved, note: 'via dashboard', token: token || null })
+        body: JSON.stringify({ approved, note: 'via dashboard', token })
       });
       await refreshAll();
     }

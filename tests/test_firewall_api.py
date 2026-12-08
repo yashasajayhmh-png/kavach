@@ -97,9 +97,11 @@ def test_full_api_happy_and_attack_flow(client):
     )
     assert r.status_code == 200
     assert r.json()["outcome"] == "require_approval"
+    token = r.json()["approval_token"]
+    assert token
 
     approvals = client.get("/api/approvals").json()
-    token = approvals[0]["approval_token"]
+    assert "approval_token" not in approvals[0]
 
     r = client.post(
         "/api/approve/act4",
