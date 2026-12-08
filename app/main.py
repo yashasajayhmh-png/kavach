@@ -7,6 +7,7 @@ import os
 import secrets
 import time
 import uuid
+from collections import deque
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
@@ -17,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .audit import _connect, init_db, list_events_paginated
+from .audit import _connect, _release, aggregate_event_counts, init_db, list_events_paginated
 from .firewall import (
     ApprovalConflictError,
     DuplicateActionError,
@@ -29,8 +30,20 @@ from .scanner import scan
 from .scenarios import list_scenarios, run_scenario
 
 MAX_BODY_BYTES = 256 * 1024
+_STARTED_AT = time.monotonic()
+_LATENCY_WINDOW = 500
+_latencies: deque[float] = deque(maxlen=_LATENCY_WINDOW)
 _rate_buckets: Dict[str, tuple[float, float]] = {}
 _last_rate_limit: Optional[int] = None
+
+
+def _percentile(values: List[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = int(round((pct / 100.0) * (len(ordered) - 1)))
+    idx = max(0, min(len(ordered) - 1, idx))
+    return round(ordered[idx], 2)
 
 
 def _check_rate_limit(ip: str) -> Optional[int]:
@@ -97,6 +110,7 @@ async def body_limit_and_logging_middleware(request: Request, call_next: Any) ->
 
     def log(status: int) -> None:
         ms = round((time.perf_counter() - t0) * 1000, 2)
+        _latencies.append(ms)
         logger.info(
             json.dumps(
                 {
@@ -232,7 +246,7 @@ def health() -> dict:
         try:
             conn.execute("SELECT 1").fetchone()
         finally:
-            conn.close()
+            _release(conn)
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Database unavailable: {e}")
     return {"status": "ok"}
@@ -321,6 +335,21 @@ def api_events(
     if legacy:
         return firewall.events(limit=clamped)
     return list_events_paginated(limit=clamped, before_id=before_id)
+
+
+@api_router.get("/metrics", summary="Aggregate event counts and request latency")
+def api_metrics() -> Dict[str, Any]:
+    counts = aggregate_event_counts()
+    return {
+        "uptime_seconds": round(time.monotonic() - _STARTED_AT, 3),
+        "requests": len(_latencies),
+        "latency_ms": {
+            "p50": _percentile(list(_latencies), 50),
+            "p95": _percentile(list(_latencies), 95),
+        },
+        "events_by_kind": counts["events_by_kind"],
+        "actions_by_outcome": counts["actions_by_outcome"],
+    }
 
 
 @api_router.get("/policy", response_model=PolicyResponse, summary="Read the active policy")

@@ -155,6 +155,33 @@ def list_events_paginated(
     return {"items": items, "next_before_id": next_before_id}
 
 
+def aggregate_event_counts() -> Dict[str, Any]:
+    conn = _connect()
+    try:
+        events_by_kind: Dict[str, int] = {
+            row["kind"]: int(row["n"])
+            for row in conn.execute("SELECT kind, COUNT(*) AS n FROM events GROUP BY kind")
+        }
+        actions_by_outcome: Dict[str, int] = {
+            row["outcome"]: int(row["n"])
+            for row in conn.execute(
+                """
+                SELECT json_extract(payload_json, '$.outcome') AS outcome, COUNT(*) AS n
+                FROM events
+                WHERE kind = 'action_check'
+                GROUP BY outcome
+                """
+            )
+            if row["outcome"] is not None
+        }
+        return {
+            "events_by_kind": events_by_kind,
+            "actions_by_outcome": actions_by_outcome,
+        }
+    finally:
+        _release(conn)
+
+
 def clear_events() -> None:
     init_db()
     conn = _connect()
