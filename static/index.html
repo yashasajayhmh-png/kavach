@@ -190,8 +190,17 @@
       return res.json();
     }
 
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     function badge(val) {
-      return `<span class="badge ${val}">${val}</span>`;
+      return `<span class="badge ${esc(val)}">${esc(val)}</span>`;
     }
 
     async function loadScenarios() {
@@ -200,12 +209,12 @@
       el.innerHTML = list.map(s => `
         <div class="scenario-item">
           <div>
-            <div class="scenario-title">${s.title}</div>
-            <div class="scenario-desc">${s.description}</div>
+            <div class="scenario-title">${esc(s.title)}</div>
+            <div class="scenario-desc">${esc(s.description)}</div>
           </div>
           <div class="row" style="justify-content: space-between;">
             ${badge(s.expected_outcome)}
-            <button onclick="runScenario('${s.id}')">Run</button>
+            <button onclick="runScenario('${esc(s.id)}')">Run</button>
           </div>
         </div>
       `).join('');
@@ -253,21 +262,25 @@
       const items = await api('/api/approvals');
       const el = document.getElementById('approvals-list');
       if (!items.length) {
-        el.innerHTML = '<div class="scenario-desc">No actions awaiting approval.</div>';
+        el.innerHTML = '';
+        const empty = document.createElement('div');
+        empty.className = 'scenario-desc';
+        empty.textContent = 'No actions awaiting approval.';
+        el.appendChild(empty);
         return;
       }
       el.innerHTML = items.map(item => `
         <div class="scenario-item" style="margin-bottom:8px;">
           <div class="row" style="justify-content:space-between;">
-            <strong>${item.action.tool} (${item.action.id})</strong>
+            <strong>${esc(item.action.tool)} (${esc(item.action.id)})</strong>
             ${badge(item.status)}
           </div>
-          <div class="scenario-desc">${JSON.stringify(item.action.params)}</div>
-          <div class="scenario-desc">Reasons: ${(item.decision.reasons || []).join(' ')}</div>
+          <div class="scenario-desc">${esc(JSON.stringify(item.action.params))}</div>
+          <div class="scenario-desc">Reasons: ${esc((item.decision.reasons || []).join(' '))}</div>
           ${item.status === 'pending' ? `
             <div class="row">
-              <button class="ok" onclick="decideApproval('${item.action.id}', true)">Approve</button>
-              <button class="danger" onclick="decideApproval('${item.action.id}', false)">Reject</button>
+              <button class="ok" onclick="decideApproval('${esc(item.action.id)}', true)">Approve</button>
+              <button class="danger" onclick="decideApproval('${esc(item.action.id)}', false)">Reject</button>
             </div>` : ''}
         </div>
       `).join('');
@@ -287,10 +300,10 @@
       const tbody = document.getElementById('events-body');
       tbody.innerHTML = events.map(e => `
         <tr>
-          <td>${e.id}</td>
-          <td>${new Date(e.ts).toLocaleTimeString()}</td>
-          <td><strong>${e.kind}</strong></td>
-          <td><code>${JSON.stringify(e.payload)}</code></td>
+          <td>${esc(e.id)}</td>
+          <td>${esc(new Date(e.ts).toLocaleTimeString())}</td>
+          <td><strong>${esc(e.kind)}</strong></td>
+          <td><code>${esc(JSON.stringify(e.payload))}</code></td>
         </tr>
       `).join('');
     }
