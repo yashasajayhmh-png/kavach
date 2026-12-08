@@ -1,17 +1,21 @@
 ﻿from __future__ import annotations
 
+import json
+import logging
 import os
 import secrets
+import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .audit import init_db
+from .audit import _connect, init_db
 from .firewall import (
     ApprovalConflictError,
     DuplicateActionError,
@@ -22,9 +26,67 @@ from .models import ActionRequest, ContentItem, Decision, ScanResult
 from .scanner import scan
 from .scenarios import list_scenarios, run_scenario
 
+MAX_BODY_BYTES = 256 * 1024
+
+logger = logging.getLogger("agentshield")
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(message)s"))
+    logger.addHandler(_handler)
+logger.setLevel(logging.INFO)
+
 app = FastAPI(title="AgentShield", version="0.1.0")
 init_db()
 firewall = Firewall()
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": exc.status_code, "message": str(exc.detail)}},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(
+        status_code=500,
+        content={"error": {"code": 500, "message": "Internal server error"}},
+    )
+
+
+@app.middleware("http")
+async def body_limit_and_logging_middleware(request: Request, call_next: Any) -> Any:
+    t0 = time.perf_counter()
+    cl = request.headers.get("content-length")
+    if cl is not None:
+        try:
+            if int(cl) > MAX_BODY_BYTES:
+                res = JSONResponse(
+                    status_code=413,
+                    content={"error": {"code": 413, "message": "Request body exceeds 256 KB limit"}},
+                )
+                ms = round((time.perf_counter() - t0) * 1000, 2)
+                logger.info(json.dumps({"method": request.method, "path": request.url.path, "status": 413, "ms": ms}))
+                return res
+        except ValueError:
+            pass
+
+    body = await request.body()
+    if len(body) > MAX_BODY_BYTES:
+        res = JSONResponse(
+            status_code=413,
+            content={"error": {"code": 413, "message": "Request body exceeds 256 KB limit"}},
+        )
+        ms = round((time.perf_counter() - t0) * 1000, 2)
+        logger.info(json.dumps({"method": request.method, "path": request.url.path, "status": 413, "ms": ms}))
+        return res
+
+    response = await call_next(request)
+    ms = round((time.perf_counter() - t0) * 1000, 2)
+    logger.info(json.dumps({"method": request.method, "path": request.url.path, "status": response.status_code, "ms": ms}))
+    return response
 
 
 def require_api_key(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")) -> None:
@@ -63,6 +125,14 @@ class OutboundScanRequest(BaseModel):
 
 @app.get("/api/health")
 def health() -> dict:
+    try:
+        conn = _connect()
+        try:
+            conn.execute("SELECT 1").fetchone()
+        finally:
+            conn.close()
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Database unavailable: {e}")
     return {"status": "ok"}
 
 
@@ -133,7 +203,8 @@ def api_dlp_scan(req: OutboundScanRequest) -> Dict[str, Any]:
 
 @api_router.get("/events")
 def api_events(limit: int = 100) -> List[Dict[str, Any]]:
-    return firewall.events(limit=limit)
+    clamped = max(1, min(500, int(limit)))
+    return firewall.events(limit=clamped)
 
 
 @api_router.get("/policy")
