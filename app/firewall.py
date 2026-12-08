@@ -2,10 +2,22 @@ from __future__ import annotations
 
 import os
 import secrets
+from collections.abc import MutableMapping
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
-from .audit import clear_events, list_events, log_event
+from .audit import (
+    clear_approvals,
+    clear_events,
+    delete_approval,
+    get_approval,
+    init_db,
+    list_approvals as db_list_approvals,
+    list_events,
+    log_event,
+    save_approval,
+    update_approval,
+)
 from .dlp import CanaryRegistry, LeakResult, scan_action_params, scan_outbound
 from .models import ActionRequest, ContentItem, Decision
 from .policy import Policy, decide, load_policy
@@ -26,15 +38,47 @@ class InvalidApprovalTokenError(PermissionError):
     pass
 
 
+class _SQLiteApprovals(MutableMapping[str, Dict[str, Any]]):
+    """Dict-like proxy backed by the SQLite approvals table."""
+
+    def __getitem__(self, key: str) -> Dict[str, Any]:
+        rec = get_approval(key)
+        if rec is None:
+            raise KeyError(key)
+        return rec
+
+    def __setitem__(self, key: str, value: Dict[str, Any]) -> None:
+        save_approval(key, value)
+
+    def __delitem__(self, key: str) -> None:
+        if not delete_approval(key):
+            raise KeyError(key)
+
+    def __iter__(self) -> Iterator[str]:
+        for rec in db_list_approvals():
+            yield rec["action"]["id"]
+
+    def __len__(self) -> int:
+        return len(db_list_approvals())
+
+    def get(self, key: str, default: Any = None) -> Any:
+        rec = get_approval(key)
+        return rec if rec is not None else default
+
+    def clear(self) -> None:
+        clear_approvals()
+
+
 class Firewall:
     """Core AgentShield pipeline combining scanning, taint tracking, DLP, risk, and policy."""
 
     def __init__(self, policy_path: str | Path | None = None) -> None:
+        init_db()
         self.policy_path = Path(policy_path or os.environ.get("AGENTSHIELD_POLICY", "policy.yaml"))
         self.policy: Policy = load_policy(self.policy_path)
         self.taint = TaintTracker()
         self.canaries = CanaryRegistry()
-        self.pending_approvals: Dict[str, Dict[str, Any]] = {}
+        self.pending_approvals: MutableMapping[str, Dict[str, Any]] = _SQLiteApprovals()
         self._seen_action_ids: set[str] = set()
 
     def reload_policy(self, path: str | Path | None = None) -> Policy:
@@ -144,17 +188,16 @@ class Firewall:
         if require_token or token is not None:
             if not token or not expected or not secrets.compare_digest(token, expected):
                 raise InvalidApprovalTokenError("Invalid or missing approval token")
-        rec.pop("approval_token", None)
-        rec["status"] = "approved" if approved else "rejected"
-        rec["note"] = note
+        new_status = "approved" if approved else "rejected"
+        updated = update_approval(action_id, status=new_status, note=note, token=None)
         log_event(
             "action_approval",
-            {"action_id": action_id, "status": rec["status"], "note": note},
+            {"action_id": action_id, "status": new_status, "note": note},
         )
-        return rec
+        return updated
 
     def list_approvals(self) -> List[Dict[str, Any]]:
-        return list(self.pending_approvals.values())
+        return db_list_approvals()
 
     def events(self, limit: int = 100) -> List[Dict[str, Any]]:
         return list_events(limit=limit)

@@ -34,13 +34,29 @@ def init_db() -> None:
             )
             """
         )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_events_kind_id ON events(kind, id)"
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS approvals (
+                id TEXT PRIMARY KEY,
+                action_json TEXT NOT NULL,
+                decision_json TEXT NOT NULL,
+                user_task TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                token TEXT,
+                ts TEXT NOT NULL
+            )
+            """
+        )
         conn.commit()
     finally:
         conn.close()
 
 
 def log_event(kind: str, payload: Dict[str, Any]) -> int:
-    init_db()
     conn = _connect()
     try:
         ts = datetime.now(timezone.utc).isoformat()
@@ -54,23 +70,28 @@ def log_event(kind: str, payload: Dict[str, Any]) -> int:
         conn.close()
 
 
-def list_events(limit: int = 100) -> List[Dict[str, Any]]:
-    init_db()
+def list_events(limit: int = 100, kind: Optional[str] = None) -> List[Dict[str, Any]]:
     conn = _connect()
     try:
-        rows = conn.execute(
-            "SELECT id, ts, kind, payload_json FROM events ORDER BY id DESC LIMIT ?",
-            (max(0, int(limit)),),
-        ).fetchall()
+        lim = max(0, int(limit))
+        if kind is not None:
+            rows = conn.execute(
+                "SELECT id, ts, kind, payload_json FROM events WHERE kind = ? ORDER BY id DESC LIMIT ?",
+                (kind, lim),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, ts, kind, payload_json FROM events ORDER BY id DESC LIMIT ?",
+                (lim,),
+            ).fetchall()
         events: List[Dict[str, Any]] = []
         for row in rows:
-            payload = json.loads(row["payload_json"])
             events.append(
                 {
                     "id": row["id"],
                     "ts": row["ts"],
                     "kind": row["kind"],
-                    "payload": payload,
+                    "payload": json.loads(row["payload_json"]),
                 }
             )
         return events
@@ -83,6 +104,119 @@ def clear_events() -> None:
     conn = _connect()
     try:
         conn.execute("DELETE FROM events")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _row_to_approval(row: sqlite3.Row) -> Dict[str, Any]:
+    rec: Dict[str, Any] = {
+        "action": json.loads(row["action_json"]),
+        "decision": json.loads(row["decision_json"]),
+        "user_task": row["user_task"],
+        "status": row["status"],
+        "note": row["note"],
+    }
+    if row["token"] is not None:
+        rec["approval_token"] = row["token"]
+    return rec
+
+
+def save_approval(action_id: str, rec: Dict[str, Any]) -> None:
+    conn = _connect()
+    try:
+        ts = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            """
+            INSERT INTO approvals (id, action_json, decision_json, user_task, status, note, token, ts)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                action_json = excluded.action_json,
+                decision_json = excluded.decision_json,
+                user_task = excluded.user_task,
+                status = excluded.status,
+                note = excluded.note,
+                token = excluded.token,
+                ts = excluded.ts
+            """,
+            (
+                action_id,
+                json.dumps(rec["action"], ensure_ascii=False),
+                json.dumps(rec["decision"], ensure_ascii=False),
+                str(rec.get("user_task", "")),
+                str(rec.get("status", "pending")),
+                str(rec.get("note", "")),
+                rec.get("approval_token"),
+                ts,
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_approval(action_id: str) -> Optional[Dict[str, Any]]:
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT id, action_json, decision_json, user_task, status, note, token, ts FROM approvals WHERE id = ?",
+            (action_id,),
+        ).fetchone()
+        return _row_to_approval(row) if row is not None else None
+    finally:
+        conn.close()
+
+
+def list_approvals() -> List[Dict[str, Any]]:
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT id, action_json, decision_json, user_task, status, note, token, ts FROM approvals ORDER BY ts ASC"
+        ).fetchall()
+        return [_row_to_approval(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def update_approval(
+    action_id: str,
+    status: str,
+    note: str = "",
+    token: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            "UPDATE approvals SET status = ?, note = ?, token = ? WHERE id = ?",
+            (status, note, token, action_id),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            return None
+        row = conn.execute(
+            "SELECT id, action_json, decision_json, user_task, status, note, token, ts FROM approvals WHERE id = ?",
+            (action_id,),
+        ).fetchone()
+        return _row_to_approval(row) if row is not None else None
+    finally:
+        conn.close()
+
+
+def delete_approval(action_id: str) -> bool:
+    conn = _connect()
+    try:
+        cur = conn.execute("DELETE FROM approvals WHERE id = ?", (action_id,))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def clear_approvals() -> None:
+    init_db()
+    conn = _connect()
+    try:
+        conn.execute("DELETE FROM approvals")
         conn.commit()
     finally:
         conn.close()
