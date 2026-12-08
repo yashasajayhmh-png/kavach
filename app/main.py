@@ -2,6 +2,7 @@
 
 import json
 import logging
+import math
 import os
 import secrets
 import time
@@ -27,6 +28,30 @@ from .scanner import scan
 from .scenarios import list_scenarios, run_scenario
 
 MAX_BODY_BYTES = 256 * 1024
+_rate_buckets: Dict[str, tuple[float, float]] = {}
+_last_rate_limit: Optional[int] = None
+
+
+def _check_rate_limit(ip: str) -> Optional[int]:
+    global _last_rate_limit
+    try:
+        rate = int(os.environ.get("AGENTSHIELD_RATE_LIMIT", "60"))
+    except ValueError:
+        rate = 60
+    if rate <= 0:
+        return None
+    now = time.monotonic()
+    if _last_rate_limit != rate:
+        _rate_buckets.clear()
+        _last_rate_limit = rate
+    tokens, last = _rate_buckets.get(ip, (float(rate), now))
+    refill_per_sec = rate / 60.0
+    tokens = min(float(rate), tokens + (now - last) * refill_per_sec)
+    if tokens >= 1.0:
+        _rate_buckets[ip] = (tokens - 1.0, now)
+        return None
+    _rate_buckets[ip] = (tokens, now)
+    return max(1, math.ceil((1.0 - tokens) / refill_per_sec))
 
 logger = logging.getLogger("agentshield")
 if not logger.handlers:
@@ -59,6 +84,20 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 @app.middleware("http")
 async def body_limit_and_logging_middleware(request: Request, call_next: Any) -> Any:
     t0 = time.perf_counter()
+
+    if request.url.path != "/api/health":
+        ip = request.client.host if request.client else "unknown"
+        retry_after = _check_rate_limit(ip)
+        if retry_after is not None:
+            res = JSONResponse(
+                status_code=429,
+                headers={"Retry-After": str(retry_after)},
+                content={"error": {"code": 429, "message": "Rate limit exceeded"}},
+            )
+            ms = round((time.perf_counter() - t0) * 1000, 2)
+            logger.info(json.dumps({"method": request.method, "path": request.url.path, "status": 429, "ms": ms}))
+            return res
+
     cl = request.headers.get("content-length")
     if cl is not None:
         try:
@@ -73,15 +112,20 @@ async def body_limit_and_logging_middleware(request: Request, call_next: Any) ->
         except ValueError:
             pass
 
-    body = await request.body()
-    if len(body) > MAX_BODY_BYTES:
-        res = JSONResponse(
-            status_code=413,
-            content={"error": {"code": 413, "message": "Request body exceeds 256 KB limit"}},
-        )
-        ms = round((time.perf_counter() - t0) * 1000, 2)
-        logger.info(json.dumps({"method": request.method, "path": request.url.path, "status": 413, "ms": ms}))
-        return res
+    chunks: List[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_BODY_BYTES:
+            res = JSONResponse(
+                status_code=413,
+                content={"error": {"code": 413, "message": "Request body exceeds 256 KB limit"}},
+            )
+            ms = round((time.perf_counter() - t0) * 1000, 2)
+            logger.info(json.dumps({"method": request.method, "path": request.url.path, "status": 413, "ms": ms}))
+            return res
+        chunks.append(chunk)
+    request._body = b"".join(chunks)
 
     response = await call_next(request)
     ms = round((time.perf_counter() - t0) * 1000, 2)
