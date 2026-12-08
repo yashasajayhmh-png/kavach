@@ -2,7 +2,8 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    AGENTSHIELD_DB=/data/agentshield.db
+    AGENTSHIELD_DB=/data/agentshield.db \
+    AGENTSHIELD_DEV=0
 
 WORKDIR /app
 

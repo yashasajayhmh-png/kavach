@@ -92,7 +92,12 @@ async def body_limit_and_logging_middleware(request: Request, call_next: Any) ->
 def require_api_key(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")) -> None:
     expected = os.environ.get("AGENTSHIELD_API_KEY", "")
     if not expected:
-        return
+        if os.environ.get("AGENTSHIELD_DEV") == "1":
+            return
+        raise HTTPException(
+            status_code=503,
+            detail="AGENTSHIELD_API_KEY is not configured (set AGENTSHIELD_DEV=1 for local dev)",
+        )
     if not x_api_key or not secrets.compare_digest(x_api_key, expected):
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
@@ -162,14 +167,13 @@ def api_action(req: CheckActionRequest) -> Decision:
 
 @api_router.post("/approve/{action_id}")
 def api_approve(action_id: str, req: ApprovalRequest) -> Dict[str, Any]:
-    require_token = bool(os.environ.get("AGENTSHIELD_API_KEY", ""))
     try:
         rec = firewall.approve_action(
             action_id,
             approved=req.approved,
             note=req.note,
             token=req.token,
-            require_token=require_token,
+            require_token=True,
         )
     except ApprovalConflictError as e:
         raise HTTPException(status_code=409, detail=str(e))
