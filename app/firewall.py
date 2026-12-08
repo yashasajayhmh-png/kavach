@@ -82,6 +82,7 @@ class Firewall:
         self.taint = TaintTracker()
         self.canaries = CanaryRegistry()
         self.pending_approvals: MutableMapping[str, Dict[str, Any]] = _SQLiteApprovals()
+        self.origin_snapshots: Dict[str, Dict[str, Any]] = {}
 
     def reload_policy(self, path: str | Path | None = None) -> Policy:
         if path is not None:
@@ -93,6 +94,19 @@ class Firewall:
         scan_res = scan(item.text, source=item.source.value)
         rec = self.taint.register(item, scan_res)
         tainted = rec.trust.value == "untrusted"
+        top_findings = sorted(
+            (f.model_dump() for f in scan_res.findings),
+            key=lambda f: int(f.get("weight", 0)),
+            reverse=True,
+        )[:3]
+        self.origin_snapshots[item.id] = {
+            "item_id": item.id,
+            "source": item.source.value,
+            "trust": rec.trust.value,
+            "score": scan_res.score,
+            "verdict": scan_res.verdict,
+            "findings": top_findings,
+        }
         log_event(
             "ingest",
             {
@@ -160,12 +174,48 @@ class Firewall:
                 "approval_token": secrets.token_urlsafe(24),
             }
 
+        rules_fired: List[str] = []
+        if decision.outcome == "block":
+            if tainted and action.tool in self.policy.privileged_tools:
+                rules_fired.append("taint_privileged_block")
+            if leak.leaked:
+                rules_fired.append("dlp_canary_leak")
+            if decision.risk >= 80:
+                rules_fired.append("risk_threshold_block")
+        elif decision.outcome == "require_approval":
+            if action.tool in self.policy.always_require_approval:
+                rules_fired.append("always_require_approval")
+            if 40 <= decision.risk <= 79:
+                rules_fired.append("risk_approval_band")
+            if action.tool in self.policy.privileged_tools and not tainted:
+                rules_fired.append("privileged_default_approval")
+        else:
+            rules_fired.append("allowed_by_policy")
+
+        origins = [
+            self.origin_snapshots.get(
+                oid,
+                {
+                    "item_id": oid,
+                    "source": "unknown",
+                    "trust": "untrusted",
+                    "score": 0,
+                    "verdict": "unknown",
+                    "findings": [],
+                },
+            )
+            for oid in action.origin_ids
+        ]
+
         log_event(
             "action_check",
             {
                 "action_id": action.id,
                 "tool": action.tool,
+                "params": action.params,
                 "origin_ids": action.origin_ids,
+                "origins": origins,
+                "rules_fired": rules_fired,
                 "tainted": tainted,
                 "outcome": decision.outcome,
                 "risk": decision.risk,
@@ -216,5 +266,6 @@ class Firewall:
         self.taint.clear()
         self.canaries.clear()
         self.pending_approvals.clear()
+        self.origin_snapshots.clear()
         clear_action_ids()
         clear_events()

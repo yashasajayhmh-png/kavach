@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .audit import _connect, _release, aggregate_event_counts, init_db, list_events_paginated
+from .audit import _connect, _release, aggregate_event_counts, init_db, list_events, list_events_paginated
 from .firewall import (
     ApprovalConflictError,
     DuplicateActionError,
@@ -349,6 +349,33 @@ def api_metrics() -> Dict[str, Any]:
         },
         "events_by_kind": counts["events_by_kind"],
         "actions_by_outcome": counts["actions_by_outcome"],
+    }
+
+
+@api_router.get("/trace/{action_id}", summary="Explain a recorded action decision")
+def api_trace(action_id: str) -> Dict[str, Any]:
+    events = list_events(limit=1000, kind="action_check")
+    event = next((e for e in events if e["payload"].get("action_id") == action_id), None)
+    if event is None:
+        raise HTTPException(status_code=404, detail=f"Action '{action_id}' not found")
+    payload = event["payload"]
+    action = {
+        "id": payload.get("action_id"),
+        "tool": payload.get("tool"),
+        "params": payload.get("params", {}),
+        "origin_ids": payload.get("origin_ids", []),
+    }
+    decision = {
+        "outcome": payload.get("outcome"),
+        "risk": payload.get("risk"),
+        "reasons": payload.get("reasons", []),
+    }
+    return {
+        "action": action,
+        "decision": decision,
+        "chain": payload.get("origins", []),
+        "rules_fired": payload.get("rules_fired", []),
+        "summary": f"{action['tool']} -> {decision['outcome']} (risk {decision['risk']})",
     }
 
 
