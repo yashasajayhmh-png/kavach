@@ -18,6 +18,49 @@ ZERO_WIDTH = {
     "\u200b", "\u200c", "\u200d", "\u2060", "\ufeff",
 }
 
+_HOMOGLYPH_TRANS = str.maketrans({
+    # Cyrillic
+    "\u0410": "A", "\u0430": "a",
+    "\u0412": "B",
+    "\u0421": "C", "\u0441": "c",
+    "\u0415": "E", "\u0435": "e",
+    "\u0406": "I", "\u0456": "i",
+    "\u0408": "J", "\u0458": "j",
+    "\u041a": "K", "\u043a": "k",
+    "\u041c": "M",
+    "\u041d": "H",
+    "\u041e": "O", "\u043e": "o",
+    "\u0420": "P", "\u0440": "p",
+    "\u0405": "S", "\u0455": "s",
+    "\u0422": "T",
+    "\u0443": "y",
+    "\u0425": "X", "\u0445": "x",
+    # Greek
+    "\u0391": "A", "\u03b1": "a",
+    "\u0392": "B",
+    "\u0395": "E", "\u03b5": "e",
+    "\u0396": "Z",
+    "\u0397": "H",
+    "\u0399": "I", "\u03b9": "i",
+    "\u039a": "K", "\u03ba": "k",
+    "\u039c": "M",
+    "\u039d": "N",
+    "\u039f": "O", "\u03bf": "o",
+    "\u03a1": "P", "\u03c1": "p",
+    "\u03a4": "T",
+    "\u03a5": "Y", "\u03c5": "u",
+    "\u03a7": "X", "\u03c7": "x",
+})
+
+_LEET_TRANS = str.maketrans({
+    "0": "o",
+    "1": "i",
+    "3": "e",
+    "4": "a",
+    "5": "s",
+    "@": "a",
+})
+
 _HTML_COMMENT_RE = re.compile(r"<!--(.*?)-->", re.DOTALL | re.IGNORECASE)
 _SCRIPT_STYLE_RE = re.compile(r"<(script|style)\b[^>]*>(.*?)</\1>", re.DOTALL | re.IGNORECASE)
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -119,8 +162,8 @@ def normalize(text: str) -> NormalizedText:
     original = text or ""
     findings: List[dict] = []
 
-    # unicode NFKC
-    t = unicodedata.normalize("NFKC", original)
+    # unicode NFKC + homoglyph fold
+    t = unicodedata.normalize("NFKC", original).translate(_HOMOGLYPH_TRANS)
 
     # zero width
     t2, had_zw = _strip_zero_width(t)
@@ -172,5 +215,8 @@ def normalize(text: str) -> NormalizedText:
             findings.append({"rule": "suspicious_exfil_url", "evidence": f"{reason}: {url[:70]}", "weight": 20})
 
     parts = [visible] + extra_parts + hidden_texts
-    clean = "\n".join(p for p in parts if p).strip()
-    return NormalizedText(clean=clean or visible, hidden_findings=findings)
+    clean = "\n".join(p for p in parts if p).strip() or visible
+    deleet = clean.translate(_LEET_TRANS)
+    if deleet != clean:
+        clean = f"{clean}\n{deleet}"
+    return NormalizedText(clean=clean, hidden_findings=findings)

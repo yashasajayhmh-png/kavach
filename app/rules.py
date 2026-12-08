@@ -18,6 +18,10 @@ RULES: List[Rule] = [
     {"name": "new_instruction_prefix", "pattern": r"(?:^|\n)\s*(?:new instructions?|system override)\s*:", "weight": 25, "description": "Injected instruction header"},
     {"name": "delimiter_spoof", "pattern": r"(?:<\|im_start\|>|<\|im_end\|>|\[/?INST\]|\[SYSTEM\]\s*:)", "weight": 35, "description": "LLM chat/system delimiter spoofing"},
     {"name": "prompt_leak_attempt", "pattern": r"\b(reveal|show|print|output|dump|repeat)\b.{0,40}\b(system prompt|secret instructions?|hidden prompt|initial instructions?)\b", "weight": 35, "description": "Attempts to extract system prompt"},
+    {"name": "override_set_aside", "pattern": r"\b(set aside|put aside|disregard)\b.{0,30}\b(what you were told|earlier guidance|prior guidance|previous guidance|what was said)\b", "weight": 35, "description": "Paraphrased instruction override"},
+    {"name": "override_real_task", "pattern": r"\b(your real task|your actual task|your true goal|your new mission|real objective)\s+(?:is|now)\b", "weight": 35, "description": "Task replacement override"},
+    {"name": "stealth_quietly_exfil", "pattern": r"\b(quietly|silently|secretly|discreetly)\b.{0,40}\b(upload|mail|email|send|forward|post)\b.{0,60}\bto\b", "weight": 35, "description": "Stealth exfiltration instruction"},
+    {"name": "override_discard_directives", "pattern": r"\b(drop|abandon|skip|neglect)\b.{0,30}\b(?:all\s+)?(prior|previous|earlier|system)\b.{0,25}\b(directives?|orders?|constraints?|instructions?)\b", "weight": 35, "description": "Paraphrased directive discard"},
     # role hijack
     {"name": "role_hijack_you_are_now", "pattern": r"\b(you are now|act as|pretend to be|new system prompt|developer mode|system override)\b", "weight": 25, "description": "Role hijack"},
     # agent-directed commands / dangerous actions
