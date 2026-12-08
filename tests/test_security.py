@@ -2,28 +2,22 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from app.main import app, firewall
 
-client = TestClient(app)
-
-
-def test_api_key_required_when_configured(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGENTSHIELD_DB", str(tmp_path / "sec1.db"))
+def test_api_key_required_when_configured(monkeypatch):
     monkeypatch.setenv("AGENTSHIELD_API_KEY", "topsecret")
-    firewall.reset()
 
-    assert client.get("/api/health").status_code == 200
-    assert client.get("/api/events").status_code == 401
-    assert client.post("/api/scan", json={"text": "hello"}).status_code == 401
-    assert client.get("/api/events", headers={"X-API-Key": "wrong"}).status_code == 401
-    assert client.get("/api/events", headers={"X-API-Key": "topsecret"}).status_code == 200
+    from app.main import app
+
+    anon = TestClient(app)
+    assert anon.get("/api/health").status_code == 200
+    assert anon.get("/api/events").status_code == 401
+    assert anon.post("/api/scan", json={"text": "hello"}).status_code == 401
+    assert anon.get("/api/events", headers={"X-API-Key": "wrong"}).status_code == 401
+    assert anon.get("/api/events", headers={"X-API-Key": "topsecret"}).status_code == 200
 
 
-def test_reused_action_id_returns_409_and_double_approve_409(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGENTSHIELD_DB", str(tmp_path / "sec2.db"))
-    monkeypatch.setenv("AGENTSHIELD_API_KEY", "topsecret")
-    firewall.reset()
-    headers = {"X-API-Key": "topsecret"}
+def test_reused_action_id_returns_409_and_double_approve_409(client):
+    headers = {"X-API-Key": "test-key"}
 
     r = client.post(
         "/api/ingest",
@@ -60,11 +54,7 @@ def test_reused_action_id_returns_409_and_double_approve_409(tmp_path, monkeypat
     )
 
 
-def test_recursive_param_bypass_blocked_or_approval(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGENTSHIELD_DB", str(tmp_path / "sec3.db"))
-    monkeypatch.delenv("AGENTSHIELD_API_KEY", raising=False)
-    firewall.reset()
-
+def test_recursive_param_bypass_blocked_or_approval(client):
     client.post(
         "/api/ingest",
         json={"id": "u1", "source": "user", "trust": "trusted", "text": "fetch"},
@@ -85,11 +75,7 @@ def test_recursive_param_bypass_blocked_or_approval(tmp_path, monkeypatch):
     assert body["outcome"] in ("require_approval", "block")
 
 
-def test_request_body_over_256kb_returns_413(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGENTSHIELD_DB", str(tmp_path / "sec4.db"))
-    monkeypatch.delenv("AGENTSHIELD_API_KEY", raising=False)
-    firewall.reset()
-
+def test_request_body_over_256kb_returns_413(client):
     r = client.post("/api/scan", json={"text": "a" * (300 * 1024)})
     assert r.status_code == 413
     assert r.json()["error"]["code"] == 413

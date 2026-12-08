@@ -1,18 +1,9 @@
 from __future__ import annotations
 
-from fastapi.testclient import TestClient
-
-from app.main import app, firewall
 from app.scenarios import SCENARIOS
 
 
-client = TestClient(app)
-
-
-def test_all_scenarios_match_expected_outcomes(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGENTSHIELD_DB", str(tmp_path / "scen.db"))
-    firewall.reset()
-
+def test_all_scenarios_match_expected_outcomes(client):
     r = client.get("/api/scenarios")
     assert r.status_code == 200
     assert len(r.json()) == len(SCENARIOS)

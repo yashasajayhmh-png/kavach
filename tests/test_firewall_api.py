@@ -1,28 +1,13 @@
 from __future__ import annotations
 
-import os
-from fastapi.testclient import TestClient
 
-from app.main import app, firewall
-
-
-client = TestClient(app)
-
-
-def setup_function():
-    firewall.reset()
-
-
-def test_dashboard_served():
+def test_dashboard_served(client):
     r = client.get("/")
     assert r.status_code == 200
     assert "AgentShield" in r.text
 
 
-def test_full_api_happy_and_attack_flow(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGENTSHIELD_DB", str(tmp_path / "test_fw.db"))
-    firewall.reset()
-
+def test_full_api_happy_and_attack_flow(client):
     # 1. Issue canary
     r = client.post("/api/canary", json={"prefix": "SECRET"})
     assert r.status_code == 200
@@ -113,10 +98,17 @@ def test_full_api_happy_and_attack_flow(tmp_path, monkeypatch):
     assert r.status_code == 200
     assert r.json()["outcome"] == "require_approval"
 
-    r = client.post("/api/approve/act4", json={"approved": True, "note": "verified"})
+    approvals = client.get("/api/approvals").json()
+    token = approvals[0]["approval_token"]
+
+    r = client.post(
+        "/api/approve/act4",
+        json={"approved": True, "note": "verified", "token": token},
+    )
     assert r.status_code == 200
     assert r.json()["status"] == "approved"
 
     # 8. Events recorded
     ev = client.get("/api/events?limit=20").json()
-    assert len(ev) >= 6
+    events = ev["items"] if isinstance(ev, dict) else ev
+    assert len(events) >= 6
