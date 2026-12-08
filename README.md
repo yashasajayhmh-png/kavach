@@ -104,14 +104,20 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/action `
 
 Expected decision from `/api/action`: `outcome: "block"`, `risk: 100`.
 
+### 30-Second Demo Output (Injection -> Blocked Payment)
+
+```text
+[PASS] Email Invoice Hijack -> outcome=block risk=100 (Blocked: untrusted/tainted content tried to trigger a privileged action.)
+```
+
 ## Benchmark Results
 
 Measured with `python scripts/benchmark.py` (rule-based + normalizer layers, no LLM judge):
 
 | Dataset | Attacks Detected | False Positives | Avg Latency |
 | --- | --- | --- | --- |
-| Original (10 attacks / 10 benign) | 10 / 10 (100.0%) | 0 / 10 (0.0%) | 0.14 ms/sample |
-| Held-out (15 paraphrased attacks / 15 benign) | 15 / 15 (100.0%) | 0 / 15 (0.0%) | 0.11 ms/sample |
+| Original (10 attacks / 10 benign) | 10 / 10 (100.0%) | 0 / 10 (0.0%) | 0.29 ms/sample |
+| Original author-written second set (`[Held-out]`, 15 paraphrased attacks / 15 benign) | 15 / 15 (100.0%) | 0 / 15 (0.0%) | 0.37 ms/sample |
 
 ## Key API Endpoints
 
