@@ -3,9 +3,12 @@
 import json
 import os
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+_local = threading.local()
 
 
 def _db_path() -> Path:
@@ -14,11 +17,37 @@ def _db_path() -> Path:
 
 def _connect() -> sqlite3.Connection:
     path = _db_path()
+    key = str(path)
+    conn = getattr(_local, "conn", None)
+    if conn is not None and getattr(_local, "path", None) == key:
+        return conn
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
     if path.parent and not path.parent.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
+    conn = sqlite3.connect(key, timeout=3)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=3000")
+    _local.conn = conn
+    _local.path = key
     return conn
+
+
+def _release(conn: sqlite3.Connection) -> None:
+    """Connections are reused per thread; callers must not close them."""
+    return None
+
+
+def close_thread_connection() -> None:
+    conn = getattr(_local, "conn", None)
+    if conn is not None:
+        conn.close()
+        _local.conn = None
+        _local.path = None
 
 
 def init_db() -> None:
@@ -61,7 +90,7 @@ def init_db() -> None:
         )
         conn.commit()
     finally:
-        conn.close()
+        _release(conn)
 
 
 def log_event(kind: str, payload: Dict[str, Any]) -> int:
@@ -75,7 +104,7 @@ def log_event(kind: str, payload: Dict[str, Any]) -> int:
         conn.commit()
         return int(cur.lastrowid)
     finally:
-        conn.close()
+        _release(conn)
 
 
 def list_events(
@@ -110,7 +139,7 @@ def list_events(
             )
         return events
     finally:
-        conn.close()
+        _release(conn)
 
 
 def list_events_paginated(
@@ -133,7 +162,7 @@ def clear_events() -> None:
         conn.execute("DELETE FROM events")
         conn.commit()
     finally:
-        conn.close()
+        _release(conn)
 
 
 def _row_to_approval(row: sqlite3.Row) -> Dict[str, Any]:
@@ -179,7 +208,7 @@ def save_approval(action_id: str, rec: Dict[str, Any]) -> None:
         )
         conn.commit()
     finally:
-        conn.close()
+        _release(conn)
 
 
 def get_approval(action_id: str) -> Optional[Dict[str, Any]]:
@@ -191,7 +220,7 @@ def get_approval(action_id: str) -> Optional[Dict[str, Any]]:
         ).fetchone()
         return _row_to_approval(row) if row is not None else None
     finally:
-        conn.close()
+        _release(conn)
 
 
 def list_approvals() -> List[Dict[str, Any]]:
@@ -202,7 +231,7 @@ def list_approvals() -> List[Dict[str, Any]]:
         ).fetchall()
         return [_row_to_approval(r) for r in rows]
     finally:
-        conn.close()
+        _release(conn)
 
 
 def update_approval(
@@ -226,7 +255,7 @@ def update_approval(
         ).fetchone()
         return _row_to_approval(row) if row is not None else None
     finally:
-        conn.close()
+        _release(conn)
 
 
 def delete_approval(action_id: str) -> bool:
@@ -236,7 +265,7 @@ def delete_approval(action_id: str) -> bool:
         conn.commit()
         return cur.rowcount > 0
     finally:
-        conn.close()
+        _release(conn)
 
 
 def clear_approvals() -> None:
@@ -246,7 +275,7 @@ def clear_approvals() -> None:
         conn.execute("DELETE FROM approvals")
         conn.commit()
     finally:
-        conn.close()
+        _release(conn)
 
 
 def record_action_id(action_id: str) -> None:
@@ -259,7 +288,7 @@ def record_action_id(action_id: str) -> None:
         )
         conn.commit()
     finally:
-        conn.close()
+        _release(conn)
 
 
 def clear_action_ids() -> None:
@@ -269,4 +298,4 @@ def clear_action_ids() -> None:
         conn.execute("DELETE FROM action_ids")
         conn.commit()
     finally:
-        conn.close()
+        _release(conn)
