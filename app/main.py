@@ -6,9 +6,10 @@ import math
 import os
 import secrets
 import time
+import uuid
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -65,10 +66,16 @@ init_db()
 firewall = Firewall()
 
 
+def _request_id_headers(request: Request) -> Dict[str, str]:
+    request_id = getattr(request.state, "request_id", None)
+    return {"X-Request-ID": request_id} if request_id else {}
+
+
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
     return JSONResponse(
         status_code=exc.status_code,
+        headers=_request_id_headers(request),
         content={"error": {"code": exc.status_code, "message": str(exc.detail)}},
     )
 
@@ -77,6 +84,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException) 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(
         status_code=500,
+        headers=_request_id_headers(request),
         content={"error": {"code": 500, "message": "Internal server error"}},
     )
 
@@ -84,30 +92,51 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 @app.middleware("http")
 async def body_limit_and_logging_middleware(request: Request, call_next: Any) -> Any:
     t0 = time.perf_counter()
+    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+    request.state.request_id = request_id
 
-    if request.url.path != "/api/health":
+    def log(status: int) -> None:
+        ms = round((time.perf_counter() - t0) * 1000, 2)
+        logger.info(
+            json.dumps(
+                {
+                    "request_id": request_id,
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": status,
+                    "ms": ms,
+                }
+            )
+        )
+
+    def error_response(
+        status: int,
+        message: str,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> JSONResponse:
+        response_headers = {"X-Request-ID": request_id}
+        if headers:
+            response_headers.update(headers)
+        return JSONResponse(
+            status_code=status,
+            headers=response_headers,
+            content={"error": {"code": status, "message": message}},
+        )
+
+    if request.url.path not in ("/api/health", "/api/v1/health"):
         ip = request.client.host if request.client else "unknown"
         retry_after = _check_rate_limit(ip)
         if retry_after is not None:
-            res = JSONResponse(
-                status_code=429,
-                headers={"Retry-After": str(retry_after)},
-                content={"error": {"code": 429, "message": "Rate limit exceeded"}},
-            )
-            ms = round((time.perf_counter() - t0) * 1000, 2)
-            logger.info(json.dumps({"method": request.method, "path": request.url.path, "status": 429, "ms": ms}))
+            res = error_response(429, "Rate limit exceeded", {"Retry-After": str(retry_after)})
+            log(429)
             return res
 
     cl = request.headers.get("content-length")
     if cl is not None:
         try:
             if int(cl) > MAX_BODY_BYTES:
-                res = JSONResponse(
-                    status_code=413,
-                    content={"error": {"code": 413, "message": "Request body exceeds 256 KB limit"}},
-                )
-                ms = round((time.perf_counter() - t0) * 1000, 2)
-                logger.info(json.dumps({"method": request.method, "path": request.url.path, "status": 413, "ms": ms}))
+                res = error_response(413, "Request body exceeds 256 KB limit")
+                log(413)
                 return res
         except ValueError:
             pass
@@ -117,19 +146,15 @@ async def body_limit_and_logging_middleware(request: Request, call_next: Any) ->
     async for chunk in request.stream():
         total += len(chunk)
         if total > MAX_BODY_BYTES:
-            res = JSONResponse(
-                status_code=413,
-                content={"error": {"code": 413, "message": "Request body exceeds 256 KB limit"}},
-            )
-            ms = round((time.perf_counter() - t0) * 1000, 2)
-            logger.info(json.dumps({"method": request.method, "path": request.url.path, "status": 413, "ms": ms}))
+            res = error_response(413, "Request body exceeds 256 KB limit")
+            log(413)
             return res
         chunks.append(chunk)
     request._body = b"".join(chunks)
 
     response = await call_next(request)
-    ms = round((time.perf_counter() - t0) * 1000, 2)
-    logger.info(json.dumps({"method": request.method, "path": request.url.path, "status": response.status_code, "ms": ms}))
+    response.headers["X-Request-ID"] = request_id
+    log(response.status_code)
     return response
 
 
@@ -146,7 +171,7 @@ def require_api_key(x_api_key: Optional[str] = Header(default=None, alias="X-API
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
-api_router = APIRouter(prefix="/api", dependencies=[Depends(require_api_key)])
+api_router = APIRouter(dependencies=[Depends(require_api_key)])
 
 
 class ScanTextRequest(BaseModel):
@@ -172,7 +197,35 @@ class OutboundScanRequest(BaseModel):
     text: str
 
 
-@app.get("/api/health")
+class ApprovalRecord(BaseModel):
+    action: ActionRequest
+    decision: Decision
+    user_task: str = ""
+    status: str
+    note: str = ""
+
+
+class EventItem(BaseModel):
+    id: int
+    ts: str
+    kind: str
+    payload: Dict[str, Any]
+
+
+class EventPage(BaseModel):
+    items: List[EventItem]
+    next_before_id: Optional[int] = None
+
+
+class PolicyResponse(BaseModel):
+    privileged_tools: List[str]
+    limits: Dict[str, Any]
+    allowed_domains: List[str]
+    always_require_approval: List[str]
+    blocked_domains: List[str]
+
+
+@app.get("/api/health", summary="Health check")
 def health() -> dict:
     try:
         conn = _connect()
@@ -185,17 +238,22 @@ def health() -> dict:
     return {"status": "ok"}
 
 
-@api_router.post("/scan", response_model=ScanResult)
+@app.get("/api/v1/health", summary="Health check (v1)")
+def health_v1() -> dict:
+    return health()
+
+
+@api_router.post("/scan", response_model=ScanResult, summary="Scan text for prompt injection")
 def api_scan(req: ScanTextRequest) -> ScanResult:
     return scan(req.text, source=req.source)
 
 
-@api_router.post("/ingest")
+@api_router.post("/ingest", summary="Scan and register an untrusted content item")
 def api_ingest(item: ContentItem) -> Dict[str, Any]:
     return firewall.ingest(item)
 
 
-@api_router.post("/action", response_model=ActionResponse, response_model_exclude_none=True)
+@api_router.post("/action", response_model=ActionResponse, response_model_exclude_none=True, summary="Evaluate a proposed agent action")
 def api_action(req: CheckActionRequest) -> ActionResponse:
     action = ActionRequest(
         id=req.id,
@@ -213,7 +271,7 @@ def api_action(req: CheckActionRequest) -> ActionResponse:
     return ActionResponse(**decision.model_dump(), approval_token=token)
 
 
-@api_router.post("/approve/{action_id}")
+@api_router.post("/approve/{action_id}", summary="Approve or reject a pending action")
 def api_approve(action_id: str, req: ApprovalRequest) -> Dict[str, Any]:
     try:
         rec = firewall.approve_action(
@@ -232,17 +290,17 @@ def api_approve(action_id: str, req: ApprovalRequest) -> Dict[str, Any]:
     return rec
 
 
-@api_router.get("/approvals")
+@api_router.get("/approvals", response_model=List[ApprovalRecord], summary="List approval records")
 def api_approvals() -> List[Dict[str, Any]]:
     return firewall.list_approvals()
 
 
-@api_router.post("/canary")
+@api_router.post("/canary", summary="Issue a canary token")
 def api_canary(req: CanaryRequest) -> Dict[str, str]:
     return {"token": firewall.issue_canary(prefix=req.prefix)}
 
 
-@api_router.post("/dlp/scan")
+@api_router.post("/dlp/scan", summary="Scan outbound text for leaks")
 def api_dlp_scan(req: OutboundScanRequest) -> Dict[str, Any]:
     res = firewall.scan_output(req.text)
     return {
@@ -253,7 +311,7 @@ def api_dlp_scan(req: OutboundScanRequest) -> Dict[str, Any]:
     }
 
 
-@api_router.get("/events")
+@api_router.get("/events", response_model=Union[EventPage, List[EventItem]], summary="List audit events")
 def api_events(
     limit: int = 100,
     before_id: Optional[int] = None,
@@ -265,23 +323,23 @@ def api_events(
     return list_events_paginated(limit=clamped, before_id=before_id)
 
 
-@api_router.get("/policy")
+@api_router.get("/policy", response_model=PolicyResponse, summary="Read the active policy")
 def api_policy() -> Dict[str, Any]:
     return asdict(firewall.policy)
 
 
-@api_router.post("/reset")
+@api_router.post("/reset", summary="Clear in-memory state and audit records")
 def api_reset() -> Dict[str, str]:
     firewall.reset()
     return {"status": "reset"}
 
 
-@api_router.get("/scenarios")
+@api_router.get("/scenarios", summary="List built-in attack scenarios")
 def api_scenarios() -> List[Dict[str, str]]:
     return list_scenarios()
 
 
-@api_router.post("/scenarios/{scenario_id}/run")
+@api_router.post("/scenarios/{scenario_id}/run", summary="Run a built-in attack scenario")
 def api_run_scenario(scenario_id: str) -> Dict[str, Any]:
     try:
         return run_scenario(scenario_id, firewall)
@@ -289,7 +347,8 @@ def api_run_scenario(scenario_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(e))
 
 
-app.include_router(api_router)
+app.include_router(api_router, prefix="/api")
+app.include_router(api_router, prefix="/api/v1")
 
 _STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 if _STATIC_DIR.exists():
