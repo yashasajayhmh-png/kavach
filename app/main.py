@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .audit import _connect, init_db
+from .audit import _connect, init_db, list_events_paginated
 from .firewall import (
     ApprovalConflictError,
     DuplicateActionError,
@@ -250,9 +250,15 @@ def api_dlp_scan(req: OutboundScanRequest) -> Dict[str, Any]:
 
 
 @api_router.get("/events")
-def api_events(limit: int = 100) -> List[Dict[str, Any]]:
+def api_events(
+    limit: int = 100,
+    before_id: Optional[int] = None,
+    legacy: int = 0,
+) -> Any:
     clamped = max(1, min(500, int(limit)))
-    return firewall.events(limit=clamped)
+    if legacy:
+        return firewall.events(limit=clamped)
+    return list_events_paginated(limit=clamped, before_id=before_id)
 
 
 @api_router.get("/policy")

@@ -78,20 +78,26 @@ def log_event(kind: str, payload: Dict[str, Any]) -> int:
         conn.close()
 
 
-def list_events(limit: int = 100, kind: Optional[str] = None) -> List[Dict[str, Any]]:
+def list_events(
+    limit: int = 100,
+    kind: Optional[str] = None,
+    before_id: Optional[int] = None,
+) -> List[Dict[str, Any]]:
     conn = _connect()
     try:
         lim = max(0, int(limit))
+        clauses: List[str] = []
+        params: List[Any] = []
         if kind is not None:
-            rows = conn.execute(
-                "SELECT id, ts, kind, payload_json FROM events WHERE kind = ? ORDER BY id DESC LIMIT ?",
-                (kind, lim),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT id, ts, kind, payload_json FROM events ORDER BY id DESC LIMIT ?",
-                (lim,),
-            ).fetchall()
+            clauses.append("kind = ?")
+            params.append(kind)
+        if before_id is not None:
+            clauses.append("id < ?")
+            params.append(int(before_id))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"SELECT id, ts, kind, payload_json FROM events {where} ORDER BY id DESC LIMIT ?"
+        params.append(lim)
+        rows = conn.execute(sql, tuple(params)).fetchall()
         events: List[Dict[str, Any]] = []
         for row in rows:
             events.append(
@@ -105,6 +111,19 @@ def list_events(limit: int = 100, kind: Optional[str] = None) -> List[Dict[str, 
         return events
     finally:
         conn.close()
+
+
+def list_events_paginated(
+    limit: int = 100,
+    before_id: Optional[int] = None,
+    kind: Optional[str] = None,
+) -> Dict[str, Any]:
+    lim = max(1, int(limit))
+    rows = list_events(limit=lim + 1, kind=kind, before_id=before_id)
+    has_more = len(rows) > lim
+    items = rows[:lim]
+    next_before_id = items[-1]["id"] if has_more and items else None
+    return {"items": items, "next_before_id": next_before_id}
 
 
 def clear_events() -> None:
