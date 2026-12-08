@@ -6,15 +6,41 @@
   <title>AgentShield — AI Agent Firewall</title>
   <style>
     :root {
-      --bg: #0b1020;
-      --panel: #131a2e;
-      --border: #24304f;
-      --text: #e6ecf7;
-      --muted: #93a3c7;
-      --accent: #4f8cff;
-      --ok: #22c55e;
-      --warn: #f59e0b;
-      --bad: #ef4444;
+      --bg: #f4f7fc;
+      --panel: #ffffff;
+      --panel-alt: #f8fafc;
+      --border: #d5dded;
+      --text: #101828;
+      --muted: #5b6b8c;
+      --accent: #2563eb;
+      --accent-contrast: #ffffff;
+      --ok: #15803d;
+      --warn: #b45309;
+      --bad: #b91c1c;
+      --chip: #eef2f9;
+      --input-bg: #ffffff;
+      --code-bg: #f3f6fb;
+      --shadow: 0 1px 2px rgba(16, 24, 40, 0.06);
+      color-scheme: light dark;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1020;
+        --panel: #131a2e;
+        --panel-alt: #0e1427;
+        --border: #24304f;
+        --text: #e6ecf7;
+        --muted: #93a3c7;
+        --accent: #4f8cff;
+        --accent-contrast: #ffffff;
+        --ok: #22c55e;
+        --warn: #f59e0b;
+        --bad: #ef4444;
+        --chip: #1b2439;
+        --input-bg: #0b1020;
+        --code-bg: #090d1a;
+        --shadow: none;
+      }
     }
     * { box-sizing: border-box; }
     body {
@@ -24,23 +50,49 @@
       color: var(--text);
       line-height: 1.45;
     }
+    a.skip {
+      position: absolute;
+      left: -999px;
+      top: 0;
+      background: var(--accent);
+      color: var(--accent-contrast);
+      padding: 8px 12px;
+      z-index: 100;
+    }
+    a.skip:focus { left: 8px; top: 8px; }
+    *:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
     header {
       display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
       justify-content: space-between;
       align-items: center;
       padding: 14px 24px;
       border-bottom: 1px solid var(--border);
-      background: #0e1427;
+      background: var(--panel-alt);
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; }
+    .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-weight: 700; font-size: 18px; }
     .pill {
       font-size: 12px;
       padding: 3px 9px;
       border-radius: 999px;
-      background: rgba(34, 197, 94, 0.15);
+      background: color-mix(in srgb, var(--ok) 15%, transparent);
       color: var(--ok);
-      border: 1px solid rgba(34, 197, 94, 0.35);
+      border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent);
     }
+    .header-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    #api-key-input { width: 170px; margin: 0; }
     main {
       max-width: 1240px;
       margin: 20px auto;
@@ -55,25 +107,28 @@
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 16px;
+      box-shadow: var(--shadow);
+      min-width: 0;
     }
     h2 { margin: 0 0 12px; font-size: 15px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
     button {
       background: var(--accent);
-      color: #fff;
+      color: var(--accent-contrast);
       border: none;
       border-radius: 6px;
       padding: 7px 12px;
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
+      min-height: 34px;
     }
     button:hover { opacity: 0.92; }
-    button.secondary { background: #1e2942; border: 1px solid var(--border); color: var(--text); }
-    button.danger { background: var(--bad); }
+    button.secondary { background: var(--chip); border: 1px solid var(--border); color: var(--text); }
+    button.danger { background: var(--bad); color: #fff; }
     button.ok { background: var(--ok); color: #052e16; }
     input, select, textarea {
       width: 100%;
-      background: #0b1020;
+      background: var(--input-bg);
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 6px;
@@ -83,13 +138,28 @@
       margin-bottom: 10px;
     }
     textarea { min-height: 78px; resize: vertical; font-family: ui-monospace, Consolas, monospace; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+    .stat {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 12px 14px;
+      min-width: 0;
+    }
+    .stat-label { display: block; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+    .stat-value { display: block; font-size: 26px; font-weight: 700; margin-top: 4px; overflow-wrap: anywhere; }
+    .stat-value.ok { color: var(--ok); }
+    .stat-value.warn { color: var(--warn); }
+    .stat-value.bad { color: var(--bad); }
+    .metrics-state { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+    .metrics-state.error { color: var(--bad); }
     .scenario-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
       gap: 10px;
     }
     .scenario-item {
-      background: #0e1427;
+      background: var(--panel-alt);
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 12px;
@@ -97,9 +167,10 @@
       flex-direction: column;
       justify-content: space-between;
       gap: 8px;
+      min-width: 0;
     }
     .scenario-title { font-weight: 600; font-size: 14px; }
-    .scenario-desc { font-size: 12px; color: var(--muted); }
+    .scenario-desc { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
     .badge {
       display: inline-block;
       font-size: 11px;
@@ -107,12 +178,14 @@
       padding: 2px 7px;
       border-radius: 5px;
       text-transform: uppercase;
+      background: var(--chip);
+      color: var(--muted);
     }
-    .badge.allow, .badge.clean, .badge.approved { background: rgba(34,197,94,0.18); color: var(--ok); }
-    .badge.require_approval, .badge.suspicious, .badge.pending { background: rgba(245,158,11,0.18); color: var(--warn); }
-    .badge.block, .badge.malicious, .badge.rejected { background: rgba(239,68,68,0.18); color: var(--bad); }
+    .badge.allow, .badge.clean, .badge.approved { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+    .badge.require_approval, .badge.suspicious, .badge.pending { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+    .badge.block, .badge.malicious, .badge.rejected { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
     pre {
-      background: #090d1a;
+      background: var(--code-bg);
       border: 1px solid var(--border);
       border-radius: 6px;
       padding: 10px;
@@ -120,39 +193,94 @@
       overflow-x: auto;
       max-height: 240px;
       margin: 8px 0 0;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
     }
+    .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
     th { color: var(--muted); font-weight: 600; }
-    .row { display: flex; gap: 8px; align-items: center; }
+    td code { overflow-wrap: anywhere; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .panel-state { padding: 12px; font-size: 13px; color: var(--muted); }
+    .panel-state.error { color: var(--bad); }
+    .panel-state.loading::after { content: " …"; }
+    .toasts {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 50;
+      max-width: min(360px, calc(100vw - 32px));
+    }
+    .toast {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 13px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+    }
+    .toast.ok { border-left-color: var(--ok); }
+    .toast.warn { border-left-color: var(--warn); }
+    .toast.error { border-left-color: var(--bad); }
     @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+    @media (max-width: 560px) {
+      header { padding: 12px; }
+      .header-actions { width: 100%; }
+      #api-key-input { flex: 1 1 140px; width: auto; }
+      main { padding: 0 12px 32px; gap: 14px; }
+      .stat-value { font-size: 22px; }
+      th, td { padding: 6px; }
+      .toasts { right: 12px; bottom: 12px; }
+    }
   </style>
 </head>
 <body>
+  <a class="skip" href="#main">Skip to main content</a>
   <header>
     <div class="brand">
       <span>AgentShield</span>
       <span class="pill" id="health-pill">Online</span>
-      <span id="auth-status" style="font-size:12px;color:var(--bad);font-weight:600;"></span>
+      <span id="auth-status" role="status" aria-live="polite" style="font-size:12px;color:var(--bad);font-weight:600;"></span>
     </div>
-    <div class="row">
-      <input type="password" id="api-key-input" placeholder="X-API-Key" style="width:170px;margin:0;" />
-      <button class="secondary" onclick="applyApiKey()">Set Key</button>
-      <button class="secondary" onclick="refreshAll()">Refresh</button>
-      <button class="danger" onclick="resetState()">Reset State</button>
+    <div class="header-actions">
+      <label class="sr-only" for="api-key-input">API key</label>
+      <input type="password" id="api-key-input" placeholder="X-API-Key" aria-label="API key" autocomplete="off" />
+      <button class="secondary" onclick="applyApiKey()" aria-label="Apply API key">Set Key</button>
+      <button class="secondary" onclick="refreshAll()" aria-label="Refresh dashboard">Refresh</button>
+      <button class="secondary" id="auto-refresh-toggle" onclick="toggleAutoRefresh()" aria-pressed="false" aria-label="Pause automatic refresh">Pause auto-refresh</button>
+      <button class="danger" onclick="resetState()" aria-label="Reset firewall state">Reset State</button>
     </div>
   </header>
 
-  <main>
+  <main id="main">
+    <section class="card full" aria-label="Security metrics">
+      <h2>Live Metrics</h2>
+      <div class="stats">
+        <div class="stat"><span class="stat-label">Allowed</span><span class="stat-value ok" id="stat-allowed">—</span></div>
+        <div class="stat"><span class="stat-label">Approval</span><span class="stat-value warn" id="stat-approval">—</span></div>
+        <div class="stat"><span class="stat-label">Blocked</span><span class="stat-value bad" id="stat-blocked">—</span></div>
+        <div class="stat"><span class="stat-label">Scans</span><span class="stat-value" id="stat-scans">—</span></div>
+        <div class="stat"><span class="stat-label">p95 latency</span><span class="stat-value" id="stat-p95">—</span></div>
+      </div>
+      <p class="metrics-state" id="metrics-state" role="status" aria-live="polite">Loading metrics…</p>
+    </section>
+
     <section class="card full">
       <h2>Attack &amp; Benign Scenarios</h2>
-      <div class="scenario-grid" id="scenarios"></div>
-      <pre id="scenario-output">Click "Run" on any scenario to inspect the firewall trace.</pre>
+      <div class="scenario-grid" id="scenarios" aria-live="polite">
+        <div class="panel-state loading">Loading scenarios</div>
+      </div>
+      <pre id="scenario-output" aria-live="polite">Click "Run" on any scenario to inspect the firewall trace.</pre>
     </section>
 
     <section class="card">
       <h2>Prompt Injection &amp; DLP Scanner</h2>
-      <label>Source</label>
+      <label for="scan-source">Source</label>
       <select id="scan-source">
         <option value="email">email</option>
         <option value="web">web</option>
@@ -160,38 +288,72 @@
         <option value="tool_output">tool_output</option>
         <option value="user">user</option>
       </select>
-      <label>Content</label>
+      <label for="scan-text">Content</label>
       <textarea id="scan-text" placeholder="Paste untrusted email, HTML, or outbound text..."></textarea>
       <div class="row">
         <button onclick="runScan()">Scan Injection</button>
         <button class="secondary" onclick="runDlp()">Scan Outbound DLP</button>
         <button class="secondary" onclick="issueCanary()">Issue Canary</button>
       </div>
-      <pre id="scan-output">Ready.</pre>
+      <pre id="scan-output" aria-live="polite">Ready.</pre>
     </section>
 
     <section class="card">
       <h2>Human-in-the-Loop Approvals</h2>
-      <div id="approvals-list">Loading...</div>
+      <div id="approvals-list" aria-live="polite">
+        <div class="panel-state loading">Loading approvals</div>
+      </div>
     </section>
 
     <section class="card full">
       <h2>Audit Log (Recent Events)</h2>
-      <table>
-        <thead>
-          <tr><th>ID</th><th>Time</th><th>Kind</th><th>Details</th></tr>
-        </thead>
-        <tbody id="events-body"></tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <caption class="sr-only">Recent AgentShield audit events</caption>
+          <thead>
+            <tr><th scope="col">ID</th><th scope="col">Time</th><th scope="col">Kind</th><th scope="col">Details</th></tr>
+          </thead>
+          <tbody id="events-body">
+            <tr><td colspan="4" class="panel-state loading">Loading events</td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
   </main>
 
+  <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
+
   <script>
     let apiKey = '';
+    let autoRefresh = true;
+    let authWarned = false;
+
+    class UnauthorizedError extends Error {}
+
+    function errorText(err) {
+      return err && err.message ? String(err.message) : 'Unexpected error';
+    }
+
+    function toast(message, kind = 'info') {
+      const host = document.getElementById('toasts');
+      if (!host) return;
+      const el = document.createElement('div');
+      el.className = `toast ${kind}`;
+      el.setAttribute('role', 'status');
+      el.textContent = message;
+      host.appendChild(el);
+      setTimeout(() => el.remove(), 4000);
+    }
+
+    function setAuthStatus(message) {
+      document.getElementById('auth-status').textContent = message;
+    }
 
     async function applyApiKey() {
       apiKey = document.getElementById('api-key-input').value.trim();
-      document.getElementById('auth-status').textContent = '';
+      setAuthStatus('');
+      authWarned = false;
+      toast(apiKey ? 'API key applied' : 'API key cleared', 'ok');
       await loadScenarios();
       await refreshAll();
     }
@@ -200,13 +362,20 @@
       const headers = Object.assign({}, opts.headers || {});
       if (apiKey) headers['X-API-Key'] = apiKey;
       const res = await fetch(path, Object.assign({}, opts, { headers }));
-      const authEl = document.getElementById('auth-status');
       if (res.status === 401) {
-        authEl.textContent = 'Unauthorized, enter key';
-        throw new Error('Unauthorized, enter key');
+        setAuthStatus('Unauthorized — enter a valid API key');
+        if (!authWarned) {
+          authWarned = true;
+          toast('Unauthorized — enter your API key', 'error');
+        }
+        throw new UnauthorizedError('Unauthorized — enter a valid API key');
       }
-      if (!res.ok) throw new Error(await res.text());
-      authEl.textContent = '';
+      if (!res.ok) {
+        const detail = await res.text();
+        throw new Error(`HTTP ${res.status}: ${detail || res.statusText}`);
+      }
+      authWarned = false;
+      setAuthStatus('');
       return res.json();
     }
 
@@ -223,125 +392,212 @@
       return `<span class="badge ${esc(val)}">${esc(val)}</span>`;
     }
 
+    function toggleAutoRefresh() {
+      autoRefresh = !autoRefresh;
+      const btn = document.getElementById('auto-refresh-toggle');
+      btn.textContent = autoRefresh ? 'Pause auto-refresh' : 'Resume auto-refresh';
+      btn.setAttribute('aria-pressed', autoRefresh ? 'false' : 'true');
+      btn.setAttribute('aria-label', autoRefresh ? 'Pause automatic refresh' : 'Resume automatic refresh');
+      toast(autoRefresh ? 'Auto-refresh resumed' : 'Auto-refresh paused', 'info');
+    }
+
+    function setStat(id, value) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = String(value);
+    }
+
+    async function loadMetrics() {
+      const state = document.getElementById('metrics-state');
+      try {
+        const m = await api('/api/v1/metrics');
+        const byOutcome = m.actions_by_outcome || {};
+        const byKind = m.events_by_kind || {};
+        const p95 = m.latency_ms && m.latency_ms.p95 != null ? m.latency_ms.p95 : 0;
+        setStat('stat-allowed', byOutcome.allow || 0);
+        setStat('stat-approval', byOutcome.require_approval || 0);
+        setStat('stat-blocked', byOutcome.block || 0);
+        setStat('stat-scans', byKind.ingest || 0);
+        setStat('stat-p95', `${p95} ms`);
+        state.className = 'metrics-state';
+        state.textContent = `Uptime ${Math.round(m.uptime_seconds || 0)}s · ${m.requests || 0} requests sampled`;
+      } catch (err) {
+        ['stat-allowed', 'stat-approval', 'stat-blocked', 'stat-scans', 'stat-p95'].forEach(id => setStat(id, '—'));
+        state.className = 'metrics-state error';
+        state.textContent = `Metrics unavailable: ${errorText(err)}`;
+      }
+    }
+
     async function loadScenarios() {
-      const list = await api('/api/scenarios');
       const el = document.getElementById('scenarios');
-      el.innerHTML = list.map(s => `
-        <div class="scenario-item">
-          <div>
-            <div class="scenario-title">${esc(s.title)}</div>
-            <div class="scenario-desc">${esc(s.description)}</div>
+      if (!el) return;
+      el.innerHTML = '<div class="panel-state loading">Loading scenarios</div>';
+      try {
+        const list = await api('/api/scenarios');
+        if (!Array.isArray(list) || !list.length) {
+          el.innerHTML = '<div class="panel-state">No scenarios available.</div>';
+          return;
+        }
+        el.innerHTML = list.map(s => `
+          <div class="scenario-item">
+            <div>
+              <div class="scenario-title">${esc(s.title)}</div>
+              <div class="scenario-desc">${esc(s.description)}</div>
+            </div>
+            <div class="row" style="justify-content: space-between;">
+              ${badge(s.expected_outcome)}
+              <button onclick="runScenario('${esc(s.id)}')" aria-label="Run scenario ${esc(s.title)}">Run</button>
+            </div>
           </div>
-          <div class="row" style="justify-content: space-between;">
-            ${badge(s.expected_outcome)}
-            <button onclick="runScenario('${esc(s.id)}')">Run</button>
-          </div>
-        </div>
-      `).join('');
+        `).join('');
+      } catch (err) {
+        el.innerHTML = `<div class="panel-state error">Could not load scenarios: ${esc(errorText(err))}</div>`;
+      }
     }
 
     async function runScenario(id) {
-      const data = await api(`/api/scenarios/${id}/run`, { method: 'POST' });
-      document.getElementById('scenario-output').textContent = JSON.stringify(data, null, 2);
-      await refreshAll();
+      try {
+        const data = await api(`/api/scenarios/${id}/run`, { method: 'POST' });
+        document.getElementById('scenario-output').textContent = JSON.stringify(data, null, 2);
+        toast(`Scenario ${id}: ${data.decision.outcome}`, data.decision.outcome === 'block' ? 'warn' : 'ok');
+        await refreshAll();
+      } catch (err) {
+        toast(errorText(err), 'error');
+      }
     }
 
     async function runScan() {
       const text = document.getElementById('scan-text').value;
       const source = document.getElementById('scan-source').value;
-      const data = await api('/api/scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, source })
-      });
-      document.getElementById('scan-output').textContent = JSON.stringify(data, null, 2);
+      try {
+        const data = await api('/api/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, source })
+        });
+        document.getElementById('scan-output').textContent = JSON.stringify(data, null, 2);
+        toast(`Scan verdict: ${data.verdict}`, data.verdict === 'clean' ? 'ok' : 'warn');
+      } catch (err) {
+        toast(errorText(err), 'error');
+      }
     }
 
     async function runDlp() {
       const text = document.getElementById('scan-text').value;
-      const data = await api('/api/dlp/scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text })
-      });
-      document.getElementById('scan-output').textContent = JSON.stringify(data, null, 2);
-      await loadEvents();
+      try {
+        const data = await api('/api/dlp/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text })
+        });
+        document.getElementById('scan-output').textContent = JSON.stringify(data, null, 2);
+        toast(data.leaked ? 'Leak detected in outbound text' : 'No leak detected', data.leaked ? 'error' : 'ok');
+        await loadEvents();
+      } catch (err) {
+        toast(errorText(err), 'error');
+      }
     }
 
     async function issueCanary() {
-      const data = await api('/api/canary', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prefix: 'CANARY' })
-      });
-      document.getElementById('scan-output').textContent = JSON.stringify(data, null, 2);
-      await loadEvents();
+      try {
+        const data = await api('/api/canary', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prefix: 'CANARY' })
+        });
+        document.getElementById('scan-output').textContent = JSON.stringify(data, null, 2);
+        toast('Canary token issued', 'ok');
+        await loadEvents();
+      } catch (err) {
+        toast(errorText(err), 'error');
+      }
     }
 
     async function loadApprovals() {
-      const items = await api('/api/approvals');
       const el = document.getElementById('approvals-list');
-      if (!items.length) {
-        el.innerHTML = '';
-        const empty = document.createElement('div');
-        empty.className = 'scenario-desc';
-        empty.textContent = 'No actions awaiting approval.';
-        el.appendChild(empty);
-        return;
-      }
-      el.innerHTML = items.map(item => `
-        <div class="scenario-item" style="margin-bottom:8px;">
-          <div class="row" style="justify-content:space-between;">
-            <strong>${esc(item.action.tool)} (${esc(item.action.id)})</strong>
-            ${badge(item.status)}
+      el.innerHTML = '<div class="panel-state loading">Loading approvals</div>';
+      try {
+        const items = await api('/api/approvals');
+        if (!Array.isArray(items) || !items.length) {
+          el.innerHTML = '<div class="panel-state">No actions awaiting approval.</div>';
+          return;
+        }
+        el.innerHTML = items.map(item => `
+          <div class="scenario-item" style="margin-bottom:8px;">
+            <div class="row" style="justify-content:space-between;">
+              <strong>${esc(item.action.tool)} (${esc(item.action.id)})</strong>
+              ${badge(item.status)}
+            </div>
+            <div class="scenario-desc">${esc(JSON.stringify(item.action.params))}</div>
+            <div class="scenario-desc">Reasons: ${esc((item.decision.reasons || []).join(' '))}</div>
+            ${item.status === 'pending' ? `
+              <div class="row">
+                <button class="ok" onclick="decideApproval('${esc(item.action.id)}', true)" aria-label="Approve ${esc(item.action.id)}">Approve</button>
+                <button class="danger" onclick="decideApproval('${esc(item.action.id)}', false)" aria-label="Reject ${esc(item.action.id)}">Reject</button>
+              </div>` : ''}
           </div>
-          <div class="scenario-desc">${esc(JSON.stringify(item.action.params))}</div>
-          <div class="scenario-desc">Reasons: ${esc((item.decision.reasons || []).join(' '))}</div>
-          ${item.status === 'pending' ? `
-            <div class="row">
-              <button class="ok" onclick="decideApproval('${esc(item.action.id)}', true)">Approve</button>
-              <button class="danger" onclick="decideApproval('${esc(item.action.id)}', false)">Reject</button>
-            </div>` : ''}
-        </div>
-      `).join('');
+        `).join('');
+      } catch (err) {
+        el.innerHTML = `<div class="panel-state error">Could not load approvals: ${esc(errorText(err))}</div>`;
+      }
     }
 
     async function decideApproval(id, approved) {
       const token = window.prompt('Paste the one-time approval token returned by /api/action:') || '';
       if (!token) return;
-      await api(`/api/approve/${id}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approved, note: 'via dashboard', token })
-      });
-      await refreshAll();
+      try {
+        await api(`/api/approve/${id}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ approved, note: 'via dashboard', token })
+        });
+        toast(approved ? `Approved ${id}` : `Rejected ${id}`, approved ? 'ok' : 'warn');
+        await refreshAll();
+      } catch (err) {
+        toast(errorText(err), 'error');
+      }
     }
 
     async function loadEvents() {
-      const data = await api('/api/events?limit=30');
-      const events = Array.isArray(data) ? data : (data.items || []);
       const tbody = document.getElementById('events-body');
-      tbody.innerHTML = events.map(e => `
-        <tr>
-          <td>${esc(e.id)}</td>
-          <td>${esc(new Date(e.ts).toLocaleTimeString())}</td>
-          <td><strong>${esc(e.kind)}</strong></td>
-          <td><code>${esc(JSON.stringify(e.payload))}</code></td>
-        </tr>
-      `).join('');
+      tbody.innerHTML = '<tr><td colspan="4" class="panel-state loading">Loading events</td></tr>';
+      try {
+        const data = await api('/api/events?limit=30');
+        const events = Array.isArray(data) ? data : (data.items || []);
+        if (!events.length) {
+          tbody.innerHTML = '<tr><td colspan="4" class="panel-state">No events recorded yet.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = events.map(e => `
+          <tr>
+            <td>${esc(e.id)}</td>
+            <td>${esc(new Date(e.ts).toLocaleTimeString())}</td>
+            <td><strong>${esc(e.kind)}</strong></td>
+            <td><code>${esc(JSON.stringify(e.payload))}</code></td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="4" class="panel-state error">Could not load events: ${esc(errorText(err))}</td></tr>`;
+      }
     }
 
     async function resetState() {
-      await api('/api/reset', { method: 'POST' });
-      document.getElementById('scenario-output').textContent = 'State reset.';
-      await refreshAll();
+      try {
+        await api('/api/reset', { method: 'POST' });
+        document.getElementById('scenario-output').textContent = 'State reset.';
+        toast('Firewall state reset', 'ok');
+        await refreshAll();
+      } catch (err) {
+        toast(errorText(err), 'error');
+      }
     }
 
     async function refreshAll() {
-      await Promise.all([loadApprovals(), loadEvents()]);
+      await Promise.all([loadMetrics(), loadApprovals(), loadEvents()]);
     }
 
-    loadScenarios().then(refreshAll).catch(() => {});
+    loadScenarios();
+    refreshAll();
+    setInterval(() => { if (autoRefresh) refreshAll(); }, 3000);
   </script>
 </body>
 </html>
