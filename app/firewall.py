@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import os
 import secrets
+import sqlite3
 from collections.abc import MutableMapping
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 from .audit import (
+    clear_action_ids,
     clear_approvals,
     clear_events,
     delete_approval,
@@ -15,6 +17,7 @@ from .audit import (
     list_approvals as db_list_approvals,
     list_events,
     log_event,
+    record_action_id,
     save_approval,
     update_approval,
 )
@@ -79,7 +82,6 @@ class Firewall:
         self.taint = TaintTracker()
         self.canaries = CanaryRegistry()
         self.pending_approvals: MutableMapping[str, Dict[str, Any]] = _SQLiteApprovals()
-        self._seen_action_ids: set[str] = set()
 
     def reload_policy(self, path: str | Path | None = None) -> Policy:
         if path is not None:
@@ -130,9 +132,10 @@ class Firewall:
         return res
 
     def check_action(self, action: ActionRequest, user_task: str = "") -> Decision:
-        if action.id in self._seen_action_ids:
-            raise DuplicateActionError(f"Action id '{action.id}' has already been used")
-        self._seen_action_ids.add(action.id)
+        try:
+            record_action_id(action.id)
+        except sqlite3.IntegrityError as e:
+            raise DuplicateActionError(f"Action id '{action.id}' has already been used") from e
 
         tainted = self.taint.is_tainted(action.origin_ids) if action.origin_ids else False
         risk = score_action(action, tainted=tainted, policy=self.policy, user_task=user_task)
@@ -206,5 +209,5 @@ class Firewall:
         self.taint.clear()
         self.canaries.clear()
         self.pending_approvals.clear()
-        self._seen_action_ids.clear()
+        clear_action_ids()
         clear_events()

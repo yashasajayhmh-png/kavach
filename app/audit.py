@@ -51,6 +51,14 @@ def init_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS action_ids (
+                id TEXT PRIMARY KEY,
+                ts TEXT NOT NULL
+            )
+            """
+        )
         conn.commit()
     finally:
         conn.close()
@@ -217,6 +225,29 @@ def clear_approvals() -> None:
     conn = _connect()
     try:
         conn.execute("DELETE FROM approvals")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def record_action_id(action_id: str) -> None:
+    conn = _connect()
+    try:
+        ts = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            "INSERT INTO action_ids (id, ts) VALUES (?, ?)",
+            (action_id, ts),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def clear_action_ids() -> None:
+    init_db()
+    conn = _connect()
+    try:
+        conn.execute("DELETE FROM action_ids")
         conn.commit()
     finally:
         conn.close()
