@@ -26,7 +26,7 @@ from .firewall import (
     InvalidApprovalTokenError,
 )
 from .models import ActionRequest, ActionResponse, ContentItem, Decision, ScanResult
-from .scanner import scan
+from .scanner import sanitize, scan
 from .scenarios import list_scenarios, run_scenario
 
 MAX_BODY_BYTES = 256 * 1024
@@ -264,7 +264,14 @@ def api_scan(req: ScanTextRequest) -> ScanResult:
 
 @api_router.post("/ingest", summary="Scan and register an untrusted content item")
 def api_ingest(item: ContentItem) -> Dict[str, Any]:
-    return firewall.ingest(item)
+    result = firewall.ingest(item)
+    result["safe_text"] = sanitize(item.text)["safe_text"]
+    return result
+
+
+@api_router.post("/sanitize", summary="Redact detected injection spans")
+def api_sanitize(req: ScanTextRequest) -> Dict[str, Any]:
+    return sanitize(req.text)
 
 
 @api_router.post("/action", response_model=ActionResponse, response_model_exclude_none=True, summary="Evaluate a proposed agent action")

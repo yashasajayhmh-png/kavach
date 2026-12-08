@@ -1,10 +1,15 @@
 ﻿from __future__ import annotations
 
-from typing import Optional
+import re
+from typing import Any, Dict, List, Optional
 
 from .llm_judge import judge_text, PROMPT_TEMPLATE
 from .models import Finding, ScanResult
-from .rules import scan_rules
+from .rules import RULES, scan_rules
+
+_RULE_MAP = {rule["name"]: rule for rule in RULES}
+_ZERO_WIDTH_RE = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
+_B64_BLOB_RE = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 
 
 def _verdict_for_score(score: int) -> str:
@@ -49,3 +54,68 @@ def scan(text: str, source: str | None = None) -> ScanResult:
         seen.add(k)
         uniq.append(f)
     return ScanResult(score=score, verdict=verdict, findings=uniq, layers_used=layers)
+
+
+def _literal_span(text: str, evidence: str) -> Optional[tuple[int, int]]:
+    parts = [re.escape(part) for part in evidence.split() if part]
+    if not parts:
+        return None
+    pattern = re.compile(r"\s+".join(parts), re.IGNORECASE)
+    match = pattern.search(text)
+    return match.span() if match else None
+
+
+def sanitize(text: str) -> Dict[str, Any]:
+    """Replace detected injection spans with [REDACTED:<rule>] markers."""
+    source = text or ""
+    result = scan_rules(source)
+    rules_present = {f.rule for f in result.findings}
+
+    safe = _ZERO_WIDTH_RE.sub("", source) if "hidden_zero_width" in rules_present else source
+
+    spans: List[tuple[int, int, int, str, str]] = []
+    for finding in result.findings:
+        rule = finding.rule
+        if rule in _RULE_MAP:
+            span = _literal_span(safe, finding.evidence)
+            if span is None:
+                match = re.compile(_RULE_MAP[rule]["pattern"], re.IGNORECASE | re.DOTALL).search(safe)
+                span = match.span() if match else None
+            if span is not None:
+                spans.append((span[0], span[1], finding.weight, rule, safe[span[0] : span[1]]))
+        elif rule == "hidden_html_comment":
+            for match in re.finditer(r"<!--.*?-->", safe, re.DOTALL):
+                spans.append((match.start(), match.end(), finding.weight, rule, match.group(0)))
+        elif rule == "hidden_base64_payload":
+            for match in _B64_BLOB_RE.finditer(safe):
+                spans.append((match.start(), match.end(), finding.weight, rule, match.group(0)))
+
+    spans.sort(key=lambda item: (item[0], -item[2]))
+    merged: List[tuple[int, int, int, str, str]] = []
+    for start, end, weight, rule, evidence in spans:
+        if merged and start < merged[-1][1]:
+            prev_start, prev_end, prev_weight, prev_rule, _ = merged[-1]
+            new_end = max(prev_end, end)
+            if weight > prev_weight:
+                merged[-1] = (prev_start, new_end, weight, rule, safe[prev_start:new_end])
+            else:
+                merged[-1] = (prev_start, new_end, prev_weight, prev_rule, safe[prev_start:new_end])
+        else:
+            merged.append((start, end, weight, rule, evidence))
+
+    pieces: List[str] = []
+    redactions: List[Dict[str, str]] = []
+    cursor = 0
+    for start, end, _weight, rule, evidence in merged:
+        pieces.append(safe[cursor:start])
+        pieces.append(f"[REDACTED:{rule}]")
+        redactions.append({"rule": rule, "evidence": evidence.strip()[:80]})
+        cursor = end
+    pieces.append(safe[cursor:])
+
+    return {
+        "safe_text": "".join(pieces),
+        "redactions": redactions,
+        "verdict": result.verdict,
+        "score": result.score,
+    }
