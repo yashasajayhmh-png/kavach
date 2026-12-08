@@ -133,8 +133,11 @@
     <div class="brand">
       <span>AgentShield</span>
       <span class="pill" id="health-pill">Online</span>
+      <span id="auth-status" style="font-size:12px;color:var(--bad);font-weight:600;"></span>
     </div>
     <div class="row">
+      <input type="password" id="api-key-input" placeholder="X-API-Key" style="width:170px;margin:0;" />
+      <button class="secondary" onclick="applyApiKey()">Set Key</button>
       <button class="secondary" onclick="refreshAll()">Refresh</button>
       <button class="danger" onclick="resetState()">Reset State</button>
     </div>
@@ -184,9 +187,26 @@
   </main>
 
   <script>
-    async function api(path, opts) {
-      const res = await fetch(path, opts);
+    let apiKey = '';
+
+    async function applyApiKey() {
+      apiKey = document.getElementById('api-key-input').value.trim();
+      document.getElementById('auth-status').textContent = '';
+      await loadScenarios();
+      await refreshAll();
+    }
+
+    async function api(path, opts = {}) {
+      const headers = Object.assign({}, opts.headers || {});
+      if (apiKey) headers['X-API-Key'] = apiKey;
+      const res = await fetch(path, Object.assign({}, opts, { headers }));
+      const authEl = document.getElementById('auth-status');
+      if (res.status === 401) {
+        authEl.textContent = 'Unauthorized, enter key';
+        throw new Error('Unauthorized, enter key');
+      }
       if (!res.ok) throw new Error(await res.text());
+      authEl.textContent = '';
       return res.json();
     }
 
@@ -279,24 +299,25 @@
           <div class="scenario-desc">Reasons: ${esc((item.decision.reasons || []).join(' '))}</div>
           ${item.status === 'pending' ? `
             <div class="row">
-              <button class="ok" onclick="decideApproval('${esc(item.action.id)}', true)">Approve</button>
-              <button class="danger" onclick="decideApproval('${esc(item.action.id)}', false)">Reject</button>
+              <button class="ok" onclick="decideApproval('${esc(item.action.id)}', true, '${esc(item.approval_token || '')}')">Approve</button>
+              <button class="danger" onclick="decideApproval('${esc(item.action.id)}', false, '${esc(item.approval_token || '')}')">Reject</button>
             </div>` : ''}
         </div>
       `).join('');
     }
 
-    async function decideApproval(id, approved) {
+    async function decideApproval(id, approved, token) {
       await api(`/api/approve/${id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approved, note: 'via dashboard' })
+        body: JSON.stringify({ approved, note: 'via dashboard', token: token || null })
       });
       await refreshAll();
     }
 
     async function loadEvents() {
-      const events = await api('/api/events?limit=30');
+      const data = await api('/api/events?limit=30');
+      const events = Array.isArray(data) ? data : (data.items || []);
       const tbody = document.getElementById('events-body');
       tbody.innerHTML = events.map(e => `
         <tr>
@@ -318,7 +339,7 @@
       await Promise.all([loadApprovals(), loadEvents()]);
     }
 
-    loadScenarios().then(refreshAll);
+    loadScenarios().then(refreshAll).catch(() => {});
   </script>
 </body>
 </html>
