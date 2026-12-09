@@ -18,13 +18,15 @@ def isolated_env(tmp_path, monkeypatch):
     from app import main as app_main
     from app.audit import init_db
     from app.auth import clear_agent_cache
+    from app.llm_judge import reset_breaker
     from app.main import firewall
 
-    # The rate limiter and key-verification cache are process-global; start each
-    # test clean so one test cannot leak state into another.
+    # Process-global state (rate limiter, key cache, judge breaker) starts clean
+    # for every test so one test cannot leak into another.
     app_main._rate_buckets.clear()
     app_main._last_rate_limit = None
     clear_agent_cache()
+    reset_breaker()
 
     init_db()
     firewall.reset()
