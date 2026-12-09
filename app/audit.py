@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -11,6 +13,38 @@ from typing import Any, Dict, List, Optional
 
 _local = threading.local()
 logger = logging.getLogger("agentshield.audit")
+
+_CHAIN_GENESIS = "0" * 64
+_event_lock = threading.Lock()
+
+
+def _event_hash(prev_hash: str, ts: str, kind: str, payload_json: str) -> str:
+    material = f"{prev_hash}\n{ts}\n{kind}\n{payload_json}".encode("utf-8")
+    return hashlib.sha256(material).hexdigest()
+
+
+def _migrate_events_chain(conn: sqlite3.Connection) -> None:
+    """Add hash-chain columns and backfill legacy rows (backward compatible)."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(events)").fetchall()}
+    if "prev_hash" not in columns:
+        conn.execute("ALTER TABLE events ADD COLUMN prev_hash TEXT NOT NULL DEFAULT ''")
+    if "hash" not in columns:
+        conn.execute("ALTER TABLE events ADD COLUMN hash TEXT NOT NULL DEFAULT ''")
+    missing = conn.execute("SELECT COUNT(*) AS n FROM events WHERE hash = '' OR hash IS NULL").fetchone()["n"]
+    if not missing:
+        return
+    last_hash = _CHAIN_GENESIS
+    rows = conn.execute("SELECT id, ts, kind, payload_json, hash FROM events ORDER BY id ASC").fetchall()
+    for row in rows:
+        if row["hash"]:
+            last_hash = row["hash"]
+            continue
+        new_hash = _event_hash(last_hash, row["ts"], row["kind"], row["payload_json"])
+        conn.execute(
+            "UPDATE events SET prev_hash = ?, hash = ? WHERE id = ?",
+            (last_hash, new_hash, row["id"]),
+        )
+        last_hash = new_hash
 
 
 def _db_path() -> Path:
@@ -134,6 +168,7 @@ def init_db() -> None:
             )
             """
         )
+        _migrate_events_chain(conn)
         conn.commit()
     finally:
         _release(conn)
@@ -141,16 +176,45 @@ def init_db() -> None:
 
 def log_event(kind: str, payload: Dict[str, Any]) -> int:
     conn = _connect()
+    payload_json = json.dumps(payload, ensure_ascii=False)
     try:
-        ts = datetime.now(timezone.utc).isoformat()
-        cur = conn.execute(
-            "INSERT INTO events (ts, kind, payload_json) VALUES (?, ?, ?)",
-            (ts, kind, json.dumps(payload, ensure_ascii=False)),
-        )
-        conn.commit()
-        return int(cur.lastrowid or 0)
+        # Serialize hash chaining so concurrent writers cannot fork the chain.
+        with _event_lock:
+            row = conn.execute("SELECT hash FROM events ORDER BY id DESC LIMIT 1").fetchone()
+            prev_hash = row["hash"] if row is not None and row["hash"] else _CHAIN_GENESIS
+            ts = datetime.now(timezone.utc).isoformat()
+            new_hash = _event_hash(prev_hash, ts, kind, payload_json)
+            cur = conn.execute(
+                "INSERT INTO events (ts, kind, payload_json, prev_hash, hash) VALUES (?, ?, ?, ?, ?)",
+                (ts, kind, payload_json, prev_hash, new_hash),
+            )
+            conn.commit()
+            return int(cur.lastrowid or 0)
     finally:
         _release(conn)
+
+
+def verify_chain() -> Dict[str, Any]:
+    """Recompute the audit hash chain and report the first tampered row.
+
+    Returns ``{"valid": bool, "first_bad_id": int | None, "checked": int}``.
+    ``valid`` is True for an empty ledger.
+    """
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT id, ts, kind, payload_json, prev_hash, hash FROM events ORDER BY id ASC").fetchall()
+    finally:
+        _release(conn)
+    last_hash = _CHAIN_GENESIS
+    checked = 0
+    for row in rows:
+        expected_prev = last_hash
+        expected_hash = _event_hash(expected_prev, row["ts"], row["kind"], row["payload_json"])
+        if row["prev_hash"] != expected_prev or not hmac.compare_digest(str(row["hash"]), expected_hash):
+            return {"valid": False, "first_bad_id": row["id"], "checked": checked}
+        last_hash = expected_hash
+        checked += 1
+    return {"valid": True, "first_bad_id": None, "checked": checked}
 
 
 def list_events(

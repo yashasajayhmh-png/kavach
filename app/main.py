@@ -28,6 +28,7 @@ from .audit import (
     list_agents,
     list_events,
     list_events_paginated,
+    verify_chain,
 )
 from .auth import ALL_SCOPES, authenticate_agent, clear_agent_cache, generate_api_key, hash_key, key_lookup
 from .firewall import (
@@ -442,6 +443,11 @@ def api_events(
     if legacy:
         return firewall.events(limit=clamped)
     return list_events_paginated(limit=clamped, before_id=before_id)
+
+
+@api_router.get("/audit/verify", summary="Verify the tamper-evident audit hash chain")
+def api_audit_verify() -> Dict[str, Any]:
+    return verify_chain()
 
 
 @api_router.get("/metrics", summary="Aggregate event counts and request latency")
