@@ -45,6 +45,10 @@ class InvalidApprovalTokenError(PermissionError):
     pass
 
 
+def _agent_fields(agent_id: Optional[str]) -> Dict[str, Any]:
+    return {"agent_id": agent_id} if agent_id else {}
+
+
 class _SQLiteApprovals(MutableMapping[str, Dict[str, Any]]):
     """Dict-like proxy backed by the SQLite approvals table."""
 
@@ -99,7 +103,7 @@ class Firewall:
         self.policy = load_policy(self.policy_path)
         return self.policy
 
-    def ingest(self, item: ContentItem) -> Dict[str, Any]:
+    def ingest(self, item: ContentItem, agent_id: Optional[str] = None) -> Dict[str, Any]:
         scan_res = scan(item.text, source=item.source.value)
         rec = self.taint.register(item, scan_res)
         tainted = rec.trust.value == "untrusted"
@@ -127,6 +131,7 @@ class Firewall:
                 "score": scan_res.score,
                 "verdict": scan_res.verdict,
                 "findings": [f.model_dump() for f in scan_res.findings],
+                **_agent_fields(agent_id),
             },
         )
         return {
@@ -137,12 +142,12 @@ class Firewall:
             "scan": scan_res.model_dump(),
         }
 
-    def issue_canary(self, prefix: str = "CANARY") -> str:
+    def issue_canary(self, prefix: str = "CANARY", agent_id: Optional[str] = None) -> str:
         token = self.canaries.issue(prefix=prefix)
-        log_event("canary_issued", {"prefix": prefix})
+        log_event("canary_issued", {"prefix": prefix, **_agent_fields(agent_id)})
         return token
 
-    def scan_output(self, text: str) -> LeakResult:
+    def scan_output(self, text: str, agent_id: Optional[str] = None) -> LeakResult:
         res = scan_outbound(text, canaries=self.canaries.tokens())
         if res.leaked:
             log_event(
@@ -151,11 +156,12 @@ class Firewall:
                     "score": res.score,
                     "canaries_hit": len(res.canaries_hit),
                     "findings": [f.model_dump() for f in res.findings],
+                    **_agent_fields(agent_id),
                 },
             )
         return res
 
-    def check_action(self, action: ActionRequest, user_task: str = "") -> Decision:
+    def check_action(self, action: ActionRequest, user_task: str = "", agent_id: Optional[str] = None) -> Decision:
         try:
             record_action_id(action.id)
         except sqlite3.IntegrityError as e:
@@ -228,6 +234,7 @@ class Firewall:
                 "outcome": decision.outcome,
                 "risk": decision.risk,
                 "reasons": decision.reasons,
+                **_agent_fields(agent_id),
             },
         )
         return decision
@@ -239,6 +246,7 @@ class Firewall:
         note: str = "",
         token: Optional[str] = None,
         require_token: bool = False,
+        agent_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         rec = self.pending_approvals.get(action_id)
         if rec is None:
@@ -253,7 +261,7 @@ class Firewall:
         updated = update_approval(action_id, status=new_status, note=note, token=None)
         log_event(
             "action_approval",
-            {"action_id": action_id, "status": new_status, "note": note},
+            {"action_id": action_id, "status": new_status, "note": note, **_agent_fields(agent_id)},
         )
         return updated
 

@@ -119,6 +119,21 @@ def init_db() -> None:
             )
             """
         )
+        # Scoped agent credentials. Only a lookup digest and a slow hash are
+        # stored; the raw API key is returned once at creation and never kept.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS agents (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL DEFAULT '',
+                scopes TEXT NOT NULL,
+                key_lookup TEXT NOT NULL UNIQUE,
+                key_hash TEXT NOT NULL,
+                created_ts TEXT NOT NULL,
+                disabled INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
         conn.commit()
     finally:
         _release(conn)
@@ -472,6 +487,91 @@ def clear_canaries() -> None:
     conn = _connect()
     try:
         conn.execute("DELETE FROM canaries")
+        conn.commit()
+    finally:
+        _release(conn)
+
+
+# --- scoped agent keys -------------------------------------------------------
+
+
+def _row_to_agent(row: sqlite3.Row, include_hash: bool = False) -> Dict[str, Any]:
+    rec: Dict[str, Any] = {
+        "id": row["id"],
+        "name": row["name"],
+        "scopes": [s for s in str(row["scopes"]).split(",") if s],
+        "created_ts": row["created_ts"],
+        "disabled": bool(row["disabled"]),
+    }
+    if include_hash:
+        rec["key_hash"] = row["key_hash"]
+    return rec
+
+
+def create_agent(
+    agent_id: str,
+    name: str,
+    scopes: List[str],
+    key_lookup: str,
+    key_hash: str,
+) -> Dict[str, Any]:
+    init_db()
+    conn = _connect()
+    try:
+        ts = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            """
+            INSERT INTO agents (id, name, scopes, key_lookup, key_hash, created_ts, disabled)
+            VALUES (?, ?, ?, ?, ?, ?, 0)
+            """,
+            (agent_id, name, ",".join(scopes), key_lookup, key_hash, ts),
+        )
+        conn.commit()
+    except sqlite3.IntegrityError as exc:
+        raise ValueError(f"Agent '{agent_id}' already exists") from exc
+    finally:
+        _release(conn)
+    return {"id": agent_id, "name": name, "scopes": list(scopes), "disabled": False}
+
+
+def list_agents() -> List[Dict[str, Any]]:
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT id, name, scopes, created_ts, disabled FROM agents ORDER BY created_ts ASC"
+        ).fetchall()
+    finally:
+        _release(conn)
+    return [_row_to_agent(row) for row in rows]
+
+
+def find_agent_by_lookup(key_lookup: str) -> Optional[Dict[str, Any]]:
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT id, name, scopes, key_hash, created_ts, disabled FROM agents WHERE key_lookup = ?",
+            (key_lookup,),
+        ).fetchone()
+    finally:
+        _release(conn)
+    return _row_to_agent(row, include_hash=True) if row is not None else None
+
+
+def delete_agent(agent_id: str) -> bool:
+    conn = _connect()
+    try:
+        cur = conn.execute("DELETE FROM agents WHERE id = ?", (agent_id,))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        _release(conn)
+
+
+def clear_agents() -> None:
+    init_db()
+    conn = _connect()
+    try:
+        conn.execute("DELETE FROM agents")
         conn.commit()
     finally:
         _release(conn)

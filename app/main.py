@@ -10,15 +10,26 @@ import uuid
 from collections import deque
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, FrozenSet, List, Optional, Union
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .audit import _connect, _release, aggregate_event_counts, init_db, list_events, list_events_paginated
+from .audit import (
+    _connect,
+    _release,
+    aggregate_event_counts,
+    create_agent,
+    delete_agent,
+    init_db,
+    list_agents,
+    list_events,
+    list_events_paginated,
+)
+from .auth import ALL_SCOPES, authenticate_agent, clear_agent_cache, generate_api_key, hash_key, key_lookup
 from .firewall import (
     ApprovalConflictError,
     DuplicateActionError,
@@ -196,17 +207,62 @@ async def security_headers_middleware(request: Request, call_next: Any) -> Any:
     return response
 
 
-def require_api_key(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")) -> None:
-    expected = os.environ.get("AGENTSHIELD_API_KEY", "")
-    if not expected:
-        if os.environ.get("AGENTSHIELD_DEV") == "1":
-            return
-        raise HTTPException(
-            status_code=503,
-            detail="AGENTSHIELD_API_KEY is not configured (set AGENTSHIELD_DEV=1 for local dev)",
-        )
-    if not x_api_key or not secrets.compare_digest(x_api_key, expected):
+_SCOPE_RULES = (
+    ("/ingest", "ingest"),
+    ("/action", "action"),
+    ("/scan", "action"),
+    ("/sanitize", "action"),
+    ("/canary", "action"),
+    ("/dlp", "action"),
+)
+
+
+def _required_scope(path: str) -> str:
+    p = path
+    if p.startswith("/api/v1"):
+        p = p[len("/api/v1") :]
+    elif p.startswith("/api"):
+        p = p[len("/api") :]
+    for prefix, scope in _SCOPE_RULES:
+        if p.startswith(prefix):
+            return scope
+    return "admin"
+
+
+def _agent_id(request: Request) -> Optional[str]:
+    return getattr(request.state, "agent_id", None)
+
+
+def require_api_key(
+    request: Request,
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+) -> None:
+    """Authenticate the legacy admin key or a scoped per-agent key, then enforce scope.
+
+    Fail-closed: if no legacy key is configured and the caller did not present a
+    valid agent key, every protected route returns 503 instead of running open.
+    """
+    legacy = os.environ.get("AGENTSHIELD_API_KEY", "")
+    principal: Optional[Dict[str, Any]] = None
+    if x_api_key:
+        if legacy and secrets.compare_digest(x_api_key, legacy):
+            principal = {"agent_id": "legacy", "scopes": frozenset({"admin"})}
+        else:
+            principal = authenticate_agent(x_api_key)
+    if principal is None:
+        if not legacy:
+            raise HTTPException(
+                status_code=503,
+                detail="AGENTSHIELD_API_KEY is not configured and no valid agent key was supplied",
+            )
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
+
+    request.state.agent_id = principal["agent_id"]
+    request.state.scopes = principal["scopes"]
+    needed = _required_scope(request.url.path)
+    scopes: FrozenSet[str] = principal["scopes"]
+    if "admin" not in scopes and needed not in scopes:
+        raise HTTPException(status_code=403, detail=f"API key lacks required scope '{needed}'")
 
 
 api_router = APIRouter(dependencies=[Depends(require_api_key)])
@@ -263,6 +319,20 @@ class PolicyResponse(BaseModel):
     blocked_domains: List[str]
 
 
+class AgentCreateRequest(BaseModel):
+    id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    name: str = ""
+    scopes: List[str] = Field(default_factory=lambda: ["action", "ingest"])
+
+
+class AgentResponse(BaseModel):
+    id: str
+    name: str = ""
+    scopes: List[str]
+    disabled: bool = False
+    api_key: Optional[str] = None
+
+
 @app.get("/api/health", summary="Health check")
 def health() -> Dict[str, str]:
     try:
@@ -287,8 +357,8 @@ def api_scan(req: ScanTextRequest) -> ScanResult:
 
 
 @api_router.post("/ingest", summary="Scan and register an untrusted content item")
-def api_ingest(item: ContentItem) -> Dict[str, Any]:
-    result = firewall.ingest(item)
+def api_ingest(item: ContentItem, request: Request) -> Dict[str, Any]:
+    result = firewall.ingest(item, agent_id=_agent_id(request))
     result["safe_text"] = sanitize(item.text)["safe_text"]
     return result
 
@@ -304,7 +374,7 @@ def api_sanitize(req: ScanTextRequest) -> Dict[str, Any]:
     response_model_exclude_none=True,
     summary="Evaluate a proposed agent action",
 )
-def api_action(req: CheckActionRequest) -> ActionResponse:
+def api_action(req: CheckActionRequest, request: Request) -> ActionResponse:
     action = ActionRequest(
         id=req.id,
         tool=req.tool,
@@ -312,7 +382,7 @@ def api_action(req: CheckActionRequest) -> ActionResponse:
         origin_ids=req.origin_ids,
     )
     try:
-        decision = firewall.check_action(action, user_task=req.user_task)
+        decision = firewall.check_action(action, user_task=req.user_task, agent_id=_agent_id(request))
     except DuplicateActionError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
     token = None
@@ -322,7 +392,7 @@ def api_action(req: CheckActionRequest) -> ActionResponse:
 
 
 @api_router.post("/approve/{action_id}", summary="Approve or reject a pending action")
-def api_approve(action_id: str, req: ApprovalRequest) -> Dict[str, Any]:
+def api_approve(action_id: str, req: ApprovalRequest, request: Request) -> Dict[str, Any]:
     try:
         rec = firewall.approve_action(
             action_id,
@@ -330,6 +400,7 @@ def api_approve(action_id: str, req: ApprovalRequest) -> Dict[str, Any]:
             note=req.note,
             token=req.token,
             require_token=True,
+            agent_id=_agent_id(request),
         )
     except ApprovalConflictError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
@@ -346,13 +417,13 @@ def api_approvals() -> List[Dict[str, Any]]:
 
 
 @api_router.post("/canary", summary="Issue a canary token")
-def api_canary(req: CanaryRequest) -> Dict[str, str]:
-    return {"token": firewall.issue_canary(prefix=req.prefix)}
+def api_canary(req: CanaryRequest, request: Request) -> Dict[str, str]:
+    return {"token": firewall.issue_canary(prefix=req.prefix, agent_id=_agent_id(request))}
 
 
 @api_router.post("/dlp/scan", summary="Scan outbound text for leaks")
-def api_dlp_scan(req: OutboundScanRequest) -> Dict[str, Any]:
-    res = firewall.scan_output(req.text)
+def api_dlp_scan(req: OutboundScanRequest, request: Request) -> Dict[str, Any]:
+    res = firewall.scan_output(req.text, agent_id=_agent_id(request))
     return {
         "leaked": res.leaked,
         "score": res.score,
@@ -418,6 +489,40 @@ def api_trace(action_id: str) -> Dict[str, Any]:
 @api_router.get("/policy", response_model=PolicyResponse, summary="Read the active policy")
 def api_policy() -> Dict[str, Any]:
     return asdict(firewall.policy)
+
+
+@api_router.post(
+    "/agents",
+    response_model=AgentResponse,
+    status_code=201,
+    summary="Create a scoped agent API key (admin only)",
+)
+def api_create_agent(req: AgentCreateRequest) -> AgentResponse:
+    scopes = sorted(set(req.scopes))
+    unknown = set(scopes) - ALL_SCOPES
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Unknown scopes: {sorted(unknown)}")
+    if not scopes:
+        raise HTTPException(status_code=400, detail="At least one scope is required")
+    raw_key = generate_api_key()
+    try:
+        created = create_agent(req.id, req.name, scopes, key_lookup(raw_key), hash_key(raw_key))
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    return AgentResponse(**created, api_key=raw_key)
+
+
+@api_router.get("/agents", response_model=List[AgentResponse], summary="List agent keys (admin only)")
+def api_list_agents() -> List[Dict[str, Any]]:
+    return list_agents()
+
+
+@api_router.delete("/agents/{agent_id}", summary="Revoke an agent key (admin only)")
+def api_delete_agent(agent_id: str) -> Dict[str, bool]:
+    if not delete_agent(agent_id):
+        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
+    clear_agent_cache()
+    return {"deleted": True}
 
 
 @api_router.post("/reset", summary="Clear in-memory state and audit records")

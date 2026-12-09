@@ -15,8 +15,16 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTSHIELD_API_KEY", "test-key")
     monkeypatch.setenv("AGENTSHIELD_DB", str(tmp_path / "agentshield-test.db"))
 
+    from app import main as app_main
     from app.audit import init_db
+    from app.auth import clear_agent_cache
     from app.main import firewall
+
+    # The rate limiter and key-verification cache are process-global; start each
+    # test clean so one test cannot leak state into another.
+    app_main._rate_buckets.clear()
+    app_main._last_rate_limit = None
+    clear_agent_cache()
 
     init_db()
     firewall.reset()
