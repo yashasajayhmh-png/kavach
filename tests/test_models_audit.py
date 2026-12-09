@@ -31,6 +31,16 @@ def test_models_accept_valid():
     assert d.outcome == "block"
 
 
+def test_db_path_prefers_configured_then_vercel_tmp(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("AGENTSHIELD_DB", raising=False)
+    monkeypatch.delenv("VERCEL", raising=False)
+    assert audit._db_path() == Path("agentshield.db")
+    monkeypatch.setenv("VERCEL", "1")
+    assert audit._db_path() == Path("/tmp/agentshield.db")
+    monkeypatch.setenv("AGENTSHIELD_DB", "custom.db")
+    assert audit._db_path() == Path("custom.db")
+
+
 def test_audit_log_list_clear(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     db = tmp_path / "test.db"
     monkeypatch.setenv("AGENTSHIELD_DB", str(db))

@@ -12,7 +12,13 @@ _local = threading.local()
 
 
 def _db_path() -> Path:
-    return Path(os.environ.get("AGENTSHIELD_DB", "agentshield.db"))
+    configured = os.environ.get("AGENTSHIELD_DB")
+    if configured:
+        return Path(configured)
+    # Serverless platforms expose a read-only project root; only /tmp is writable.
+    if os.environ.get("VERCEL"):
+        return Path("/tmp/agentshield.db")
+    return Path("agentshield.db")
 
 
 def _connect() -> sqlite3.Connection:

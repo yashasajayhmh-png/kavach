@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "env": {
+    "AGENTSHIELD_DB": "/tmp/agentshield.db",
+    "AGENTSHIELD_POLICY": "policy.yaml"
+  },
+  "functions": {
+    "app/main.py": {
+      "maxDuration": 30,
+      "excludeFiles": "{tests/**,scripts/**,examples/**,docs/**,.github/**,.venv/**,**/__pycache__/**,**/*.pyc,**/*.md}"
+    }
+  }
+}

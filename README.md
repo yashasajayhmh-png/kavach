@@ -116,6 +116,22 @@ python scripts/benchmark.py
 python scripts/demo.py
 ```
 
+## Deploy on Vercel
+
+AgentShield ships with a FastAPI framework-preset config (`pyproject.toml` +
+`vercel.json`) and a writable `/tmp` SQLite fallback for serverless:
+
+```bash
+vercel link          # project is already linked; re-run only if needed
+vercel env add AGENTSHIELD_API_KEY production
+vercel --prod
+```
+
+Do **not** set `AGENTSHIELD_DEV` in production. Vercel Functions have an
+ephemeral per-instance filesystem, so SQLite and in-memory state are demo-grade;
+use Postgres/Redis for durable deployments. Full instructions, env vars, and
+troubleshooting are in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+
 ## 60-Second Demo: Injection → Blocked Payment
 
 With the server running on port `8000` and `AGENTSHIELD_API_KEY=demo-key`:
