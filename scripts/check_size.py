@@ -5,7 +5,19 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-EXCLUDE_DIRS = {".venv", "__pycache__", ".pytest_cache", "node_modules"}
+EXCLUDE_DIRS = {
+    ".venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".git",
+    ".vercel",
+    "htmlcov",
+    "node_modules",
+}
+EXCLUDE_SUFFIXES = {".db", ".db-wal", ".db-shm", ".log", ".pyc"}
+EXCLUDE_NAMES = {".coverage"}
 LIMIT_MB = 8.0
 
 
@@ -14,6 +26,8 @@ def total_bytes(root: Path) -> int:
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in EXCLUDE_DIRS]
         for name in filenames:
+            if name in EXCLUDE_NAMES or Path(name).suffix in EXCLUDE_SUFFIXES:
+                continue
             p = Path(dirpath) / name
             try:
                 total += p.stat().st_size

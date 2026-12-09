@@ -25,8 +25,9 @@ Open `http://127.0.0.1:8000`, paste `demo-key` into the API-key field, click **S
 Show this from the README or `examples/mock_agent.py`:
 
 ```python
+import os
 from sdk.agentshield_client import AgentShield
-shield = AgentShield("http://127.0.0.1:8000", api_key="demo-key")
+shield = AgentShield("http://127.0.0.1:8000", api_key=os.environ["AGENTSHIELD_API_KEY"])
 decision = shield.check_action({"id": "read_1", "tool": "read_file", "params": {"path": "notes.txt"}, "origin_ids": []})
 ```
 
@@ -94,4 +95,4 @@ Stop the server and delete the demo DB if you used one.
 - **Why not only DLP?** DLP catches secrets leaving; it does not catch a poisoned instruction causing a destructive-but-clean action. Taint + policy covers that.
 - **What happens if the LLM judge is down?** `judge_text` swallows errors and returns `None`; scoring falls back to rules and still fails closed for tainted privileged actions.
 - **What if the API key is missing?** API routes return `503`; health is exempt. `AGENTSHIELD_DEV=1` is the explicit local-dev escape hatch.
-- **Where are the tests?** `tests/` has 65 tests covering rules, multilingual cases, API compatibility, auth, approvals, trace, metrics, sanitize, SDK guards, and audit persistence.
+- **Where are the tests?** `tests/` has 68 tests covering rules, multilingual cases, API compatibility, auth, security headers, rate limiting, approvals, trace, metrics, sanitize, SDK guards, and audit persistence.

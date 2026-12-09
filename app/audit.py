@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 _local = threading.local()
+logger = logging.getLogger("agentshield.audit")
 
 
 def _db_path() -> Path:
@@ -17,7 +19,8 @@ def _db_path() -> Path:
         return Path(configured)
     # Serverless platforms expose a read-only project root; only /tmp is writable.
     if os.environ.get("VERCEL"):
-        return Path("/tmp/agentshield.db")
+        # /tmp is the only writable path on serverless platforms.
+        return Path("/tmp/agentshield.db")  # nosec B108
     return Path("agentshield.db")
 
 
@@ -30,8 +33,8 @@ def _connect() -> sqlite3.Connection:
     if conn is not None:
         try:
             conn.close()
-        except Exception:
-            pass
+        except sqlite3.Error as exc:
+            logger.debug("could not close stale SQLite connection: %s", exc)
     if path.parent and not path.parent.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(key, timeout=3)
@@ -119,18 +122,15 @@ def list_events(
     conn = _connect()
     try:
         lim = max(0, int(limit))
-        clauses: List[str] = []
-        params: List[Any] = []
-        if kind is not None:
-            clauses.append("kind = ?")
-            params.append(kind)
-        if before_id is not None:
-            clauses.append("id < ?")
-            params.append(int(before_id))
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = f"SELECT id, ts, kind, payload_json FROM events {where} ORDER BY id DESC LIMIT ?"
-        params.append(lim)
-        rows = conn.execute(sql, tuple(params)).fetchall()
+        before = None if before_id is None else int(before_id)
+        # Fully static SQL: optional filters use IS NULL guards, so no
+        # caller-supplied value is ever interpolated into the query text.
+        sql = (
+            "SELECT id, ts, kind, payload_json FROM events "
+            "WHERE (? IS NULL OR kind = ?) AND (? IS NULL OR id < ?) "
+            "ORDER BY id DESC LIMIT ?"
+        )
+        rows = conn.execute(sql, (kind, kind, before, before, lim)).fetchall()
         events: List[Dict[str, Any]] = []
         for row in rows:
             events.append(

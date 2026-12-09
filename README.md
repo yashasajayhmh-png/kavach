@@ -2,13 +2,14 @@
 
 **Stop indirect prompt injection, taint-driven privilege escalation, and secret exfiltration before your AI agent's tool call runs.**
 
-![AgentShield demo](docs/demo.gif)
+> **30-second demo:** start the server and click **Run** on **Email Invoice Hijack** in the dashboard. Full walkthrough: [`docs/DEMO.md`](docs/DEMO.md); deck/video/Q&A: [`docs/PITCH.md`](docs/PITCH.md).
 
-## SDK in 3 lines
+## SDK quickstart
 
 ```python
+import os
 from sdk.agentshield_client import AgentShield
-shield = AgentShield("http://127.0.0.1:8000", api_key="demo-key")
+shield = AgentShield("http://127.0.0.1:8000", api_key=os.environ["AGENTSHIELD_API_KEY"])
 decision = shield.check_action({"id": "read_1", "tool": "read_file", "params": {"path": "notes.txt"}, "origin_ids": []})
 ```
 
@@ -32,6 +33,17 @@ flowchart LR
 4. **Risk & Policy Engine (`app/risk.py`, `app/policy.py`, `policy.yaml`)**: recursively scans action parameters for URL/email domains, scores risk, and enforces `allow`, `require_approval` (HITL with single-use tokens), or `block`.
 5. **Outbound Leak Guard & Canary Tokens (`app/dlp.py`)**: scans outbound text/params (raw, URL-decoded, normalized, Base64-decoded) for canary leaks, API keys, private keys, SSNs, and Luhn-validated credit cards.
 6. **Audit Log & Dashboard (`app/audit.py`, `static/index.html`)**: SQLite-backed indexed event log, persistent approvals, request IDs, metrics, decision traces, and a responsive dashboard at `/`.
+
+## Security & quality gate
+
+- **Fail-closed API auth** — every `/api` and `/api/v1` route requires `X-API-Key`; with no key configured, routes return `503` (health is exempt). `AGENTSHIELD_DEV=1` is an explicit local-only escape hatch.
+- **Hardened HTTP** — 256 KB body cap (`413`), per-IP token-bucket rate limit (`429` + `Retry-After`), and security headers: CSP with `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, HSTS, and COOP.
+- **Injection-proof data layer** — all SQL is static and parameterized; no string-built queries.
+- **Safe UI** — every dynamic `innerHTML` interpolation is HTML-escaped with `esc()`; there are no external scripts or styles.
+- **Single-use approvals** — random tokens compared with `secrets.compare_digest`, cleared on decision; replay → `403`, re-decide → `409`.
+- **One-command gate** — `python scripts/quality_gate.py` runs tests + coverage (≥85%), ruff, mypy, bandit, `security_audit.py`, `secret_scan.py`, repo-size, and `pip-audit`. CI runs the same gate.
+
+Full threat model, controls, tested abuse cases, and limits: [`SECURITY.md`](SECURITY.md). Rubric map: [`PLAN.md`](PLAN.md). Prompt log: [`PROMPTS.md`](PROMPTS.md). MIT licensed.
 
 ## Fuzz & Benchmark Results
 
@@ -107,13 +119,10 @@ The image includes a `HEALTHCHECK` against `/api/health`.
 ### Verify Everything
 
 ```bash
-pytest -q --cov=app --cov=sdk --cov-fail-under=85
-ruff check app sdk tests scripts examples
-ruff format --check app sdk
-mypy app sdk
-python scripts/fuzz.py
-python scripts/benchmark.py
-python scripts/demo.py
+python scripts/quality_gate.py   # ONE command: tests+coverage, lint, types, SAST, secrets, size, deps
+python scripts/fuzz.py           # 120 mutated attacks + 30 benign samples
+python scripts/benchmark.py      # original + held-out detection sets
+python scripts/demo.py           # end-to-end scenario smoke test
 ```
 
 ## Deploy on Vercel
@@ -189,6 +198,16 @@ Every route is available under both `/api` and `/api/v1` (the `/api` aliases are
 
 ## Documentation
 
+- [`SECURITY.md`](SECURITY.md) — threat model, controls, tested abuse cases, known limits
+- [`PLAN.md`](PLAN.md) — problem, rubric map, scope, cut ladder, risks
+- [`PROMPTS.md`](PROMPTS.md) — build prompts and attack-prompt taxonomy
 - [`docs/DEMO.md`](docs/DEMO.md) — 3-minute demo script and judge Q&A
+- [`docs/PITCH.md`](docs/PITCH.md) — 8-slide deck outline, 60s script, video script, top-10 Q&A
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — components, trust model, and extension points
 - [`docs/fuzz_report.md`](docs/fuzz_report.md) — per-mutator fuzz results
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — Vercel setup and serverless caveats
+
+## License
+
+MIT — see [`LICENSE`](LICENSE). All attack simulations use sandboxed mock data; no real
+bank, mailbox, or third-party system is touched.

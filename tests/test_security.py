@@ -81,3 +81,26 @@ def test_request_body_over_256kb_returns_413(client):
     r = client.post("/api/scan", json={"text": "a" * (300 * 1024)})
     assert r.status_code == 413
     assert r.json()["error"]["code"] == 413
+
+
+def test_security_headers_present_on_api_and_ui(client):
+    for path in ("/api/health", "/api/v1/health", "/"):
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert r.headers["X-Content-Type-Options"] == "nosniff"
+        assert r.headers["X-Frame-Options"] == "DENY"
+        assert r.headers["Referrer-Policy"] == "no-referrer"
+        assert "default-src 'self'" in r.headers["Content-Security-Policy"]
+        assert "frame-ancestors 'none'" in r.headers["Content-Security-Policy"]
+
+
+def test_rate_limit_returns_429_with_retry_after(client, monkeypatch):
+    monkeypatch.setenv("AGENTSHIELD_RATE_LIMIT", "1")
+
+    first = client.get("/api/policy")
+    assert first.status_code == 200
+
+    second = client.get("/api/policy")
+    assert second.status_code == 429
+    assert second.json()["error"]["code"] == 429
+    assert int(second.headers["Retry-After"]) >= 1

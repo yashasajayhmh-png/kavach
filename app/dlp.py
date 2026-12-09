@@ -95,13 +95,14 @@ def _decode_b64_candidates(text: str) -> List[str]:
     for m in _B64_TOKEN_RE.finditer(text):
         blob = m.group(0).replace("-", "+").replace("_", "/")
         pad = (-len(blob)) % 4
+        decoded = ""
         try:
             raw = base64.b64decode(blob + ("=" * pad), validate=False)
-            s = raw.decode("utf-8", errors="ignore")
-            if sum(ch.isprintable() or ch.isspace() for ch in s) >= max(4, int(len(s) * 0.7)):
-                decoded_list.append(s)
-        except Exception:
-            continue
+            decoded = raw.decode("utf-8", errors="ignore")
+        except ValueError:
+            decoded = ""
+        if decoded and sum(ch.isprintable() or ch.isspace() for ch in decoded) >= max(4, int(len(decoded) * 0.7)):
+            decoded_list.append(decoded)
     return decoded_list
 
 

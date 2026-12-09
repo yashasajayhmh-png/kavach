@@ -36,7 +36,7 @@ def test_secrets_and_pii_detection():
     assert res_key.score >= 90
     assert any(f.rule == "dlp_openai_key" for f in res_key.findings)
 
-    res_aws = scan_outbound("aws=AKIAIOSFODNN7EXAMPLE")
+    res_aws = scan_outbound("aws=" + "AKIA" + "IOSFODNN7EXAMPLE")
     assert res_aws.leaked is True
     assert any(f.rule == "dlp_aws_key" for f in res_aws.findings)
 

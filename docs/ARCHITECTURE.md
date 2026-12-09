@@ -89,6 +89,7 @@ The response includes the rules that fired, e.g. `taint_privileged_block`, `dlp_
 - All errors use `{"error": {"code", "message"}}` and include `X-Request-ID`.
 - The dashboard keeps `esc()` on every `innerHTML` interpolation and renders API failures per panel.
 - Request bodies are capped at 256 KB; per-IP token-bucket rate limiting is configurable via `AGENTSHIELD_RATE_LIMIT` (requests/minute).
+- Every response carries security headers (CSP with `frame-ancestors 'none'`, `nosniff`, `DENY` framing, `no-referrer`, HSTS, COOP) from `app/main.py:176-196`.
 - SQLite runs in WAL mode with one reused connection per thread and a 3 s busy timeout.
 
 ## Storage
@@ -116,9 +117,10 @@ Origin snapshots (source, trust, score, verdict, top findings) are kept in proce
 
 ## Quality gates
 
-- `pytest -q --cov=app --cov=sdk --cov-fail-under=85` — 65 tests, 90%+ branch line coverage.
+- `pytest -q --cov=app --cov=sdk --cov-fail-under=85` — 68 tests, 90.8% line coverage.
 - `ruff check` and `ruff format --check app sdk`.
 - `mypy app sdk` (light config, `ignore_missing_imports`).
+- `python scripts/quality_gate.py` — one command for tests, coverage, lint, types, bandit, secret scan, repo size, and `pip-audit` (CI runs this).
 - `python scripts/fuzz.py` — 120 mutated attacks, 30 benign; exits non-zero under 80% detection or on any false positive.
 - `python scripts/benchmark.py` — 100% detection, 0 false positives on original and held-out sets.
 
