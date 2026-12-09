@@ -24,8 +24,29 @@ class TaintRecord:
 
 
 class TaintTracker:
-    def __init__(self) -> None:
+    def __init__(self, persist: bool = False) -> None:
         self._items: Dict[str, TaintRecord] = {}
+        self._persist = persist
+        if persist:
+            self._load()
+
+    def _load(self) -> None:
+        """Rehydrate provenance from SQLite after a restart."""
+        from . import audit
+
+        for row in audit.list_origins():
+            try:
+                source = Source(row["source"])
+                trust = TrustLevel(row["trust"])
+            except ValueError:
+                continue
+            item = ContentItem(id=row["item_id"], source=source, trust=trust, text="")
+            self._items[item.id] = TaintRecord(
+                item=item,
+                trust=trust,
+                scan_verdict=row.get("scan_verdict"),
+                reason=str(row.get("reason", "")),
+            )
 
     def register(self, item: ContentItem, scan_result: ScanResult | None = None) -> TaintRecord:
         trust = DEFAULT_TRUST.get(item.source, TrustLevel.untrusted)
@@ -46,6 +67,10 @@ class TaintTracker:
                 reason = "item_marked_untrusted"
         rec = TaintRecord(item=item, trust=trust, scan_verdict=verdict, reason=reason)
         self._items[item.id] = rec
+        if self._persist:
+            from . import audit
+
+            audit.upsert_origin(item.id, item.source.value, trust.value, verdict, reason)
         return rec
 
     def get(self, item_id: str) -> Optional[TaintRecord]:
@@ -66,3 +91,7 @@ class TaintTracker:
 
     def clear(self) -> None:
         self._items.clear()
+        if self._persist:
+            from . import audit
+
+            audit.clear_origins()

@@ -63,21 +63,31 @@ class LeakResult:
 class CanaryRegistry:
     """Tracks canary tokens issued to detect data exfiltration."""
 
-    def __init__(self) -> None:
+    def __init__(self, persist: bool = False) -> None:
         self._tokens: List[str] = []
         self._seen: set[str] = set()
+        self._persist = persist
+        if persist:
+            from . import audit
+
+            for token in audit.list_canaries():
+                self.register(token, store=False)
 
     def issue(self, prefix: str = "CANARY") -> str:
         clean_prefix = re.sub(r"[^A-Za-z0-9_-]", "", prefix) or "CANARY"
         token = f"{clean_prefix}_{secrets.token_hex(6).upper()}"
-        self.register(token)
+        self.register(token, prefix=clean_prefix)
         return token
 
-    def register(self, token: str) -> None:
+    def register(self, token: str, prefix: str = "", store: bool = True) -> None:
         t = (token or "").strip()
         if t and t not in self._seen:
             self._seen.add(t)
             self._tokens.append(t)
+            if self._persist and store:
+                from . import audit
+
+                audit.save_canary(t, prefix=prefix or t.split("_", 1)[0])
 
     def tokens(self) -> List[str]:
         return list(self._tokens)
@@ -85,6 +95,10 @@ class CanaryRegistry:
     def clear(self) -> None:
         self._tokens.clear()
         self._seen.clear()
+        if self._persist:
+            from . import audit
+
+            audit.clear_canaries()
 
 
 _B64_TOKEN_RE = re.compile(r"[A-Za-z0-9+/_-]{16,}={0,2}")

@@ -15,9 +15,11 @@ from .audit import (
     get_approval,
     init_db,
     list_events,
+    list_origins,
     log_event,
     record_action_id,
     save_approval,
+    set_origin_snapshot,
     update_approval,
 )
 from .audit import (
@@ -81,10 +83,15 @@ class Firewall:
         init_db()
         self.policy_path = Path(policy_path or os.environ.get("AGENTSHIELD_POLICY", "policy.yaml"))
         self.policy: Policy = load_policy(self.policy_path)
-        self.taint = TaintTracker()
-        self.canaries = CanaryRegistry()
+        # Persist provenance/canaries so a restart cannot silently drop taint.
+        self.taint = TaintTracker(persist=True)
+        self.canaries = CanaryRegistry(persist=True)
         self.pending_approvals: MutableMapping[str, Dict[str, Any]] = _SQLiteApprovals()
         self.origin_snapshots: Dict[str, Dict[str, Any]] = {}
+        for row in list_origins():
+            snapshot = row.get("snapshot")
+            if snapshot:
+                self.origin_snapshots[row["item_id"]] = snapshot
 
     def reload_policy(self, path: str | Path | None = None) -> Policy:
         if path is not None:
@@ -109,6 +116,7 @@ class Firewall:
             "verdict": scan_res.verdict,
             "findings": top_findings,
         }
+        set_origin_snapshot(item.id, self.origin_snapshots[item.id])
         log_event(
             "ingest",
             {

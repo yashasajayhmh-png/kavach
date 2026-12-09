@@ -95,6 +95,30 @@ def init_db() -> None:
             )
             """
         )
+        # Origin snapshots and canary tokens are persisted so a process restart
+        # does not silently drop taint provenance or leak-detection state.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS origins (
+                item_id TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                trust TEXT NOT NULL,
+                scan_verdict TEXT,
+                reason TEXT NOT NULL DEFAULT '',
+                snapshot_json TEXT NOT NULL DEFAULT '{}',
+                ts TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS canaries (
+                token TEXT PRIMARY KEY,
+                prefix TEXT NOT NULL DEFAULT '',
+                ts TEXT NOT NULL
+            )
+            """
+        )
         conn.commit()
     finally:
         _release(conn)
@@ -326,6 +350,128 @@ def clear_action_ids() -> None:
     conn = _connect()
     try:
         conn.execute("DELETE FROM action_ids")
+        conn.commit()
+    finally:
+        _release(conn)
+
+
+# --- persisted taint / canary state ------------------------------------------
+
+
+def upsert_origin(
+    item_id: str,
+    source: str,
+    trust: str,
+    scan_verdict: Optional[str],
+    reason: str,
+    snapshot: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Write-through an origin record. A missing snapshot keeps the stored one."""
+    init_db()
+    conn = _connect()
+    try:
+        ts = datetime.now(timezone.utc).isoformat()
+        snapshot_json = None if snapshot is None else json.dumps(snapshot, ensure_ascii=False)
+        conn.execute(
+            """
+            INSERT INTO origins (item_id, source, trust, scan_verdict, reason, snapshot_json, ts)
+            VALUES (?, ?, ?, ?, ?, COALESCE(?, '{}'), ?)
+            ON CONFLICT(item_id) DO UPDATE SET
+                source = excluded.source,
+                trust = excluded.trust,
+                scan_verdict = excluded.scan_verdict,
+                reason = excluded.reason,
+                snapshot_json = COALESCE(?, origins.snapshot_json),
+                ts = excluded.ts
+            """,
+            (item_id, source, trust, scan_verdict, reason, snapshot_json, ts, snapshot_json),
+        )
+        conn.commit()
+    finally:
+        _release(conn)
+
+
+def set_origin_snapshot(item_id: str, snapshot: Dict[str, Any]) -> None:
+    init_db()
+    conn = _connect()
+    try:
+        conn.execute(
+            "UPDATE origins SET snapshot_json = ? WHERE item_id = ?",
+            (json.dumps(snapshot, ensure_ascii=False), item_id),
+        )
+        conn.commit()
+    finally:
+        _release(conn)
+
+
+def list_origins() -> List[Dict[str, Any]]:
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT item_id, source, trust, scan_verdict, reason, snapshot_json FROM origins ORDER BY ts ASC"
+        ).fetchall()
+    finally:
+        _release(conn)
+    out: List[Dict[str, Any]] = []
+    for row in rows:
+        try:
+            snapshot = json.loads(row["snapshot_json"] or "{}")
+        except (TypeError, ValueError):
+            snapshot = {}
+        out.append(
+            {
+                "item_id": row["item_id"],
+                "source": row["source"],
+                "trust": row["trust"],
+                "scan_verdict": row["scan_verdict"],
+                "reason": row["reason"],
+                "snapshot": snapshot if isinstance(snapshot, dict) else {},
+            }
+        )
+    return out
+
+
+def clear_origins() -> None:
+    init_db()
+    conn = _connect()
+    try:
+        conn.execute("DELETE FROM origins")
+        conn.commit()
+    finally:
+        _release(conn)
+
+
+def save_canary(token: str, prefix: str = "") -> None:
+    init_db()
+    conn = _connect()
+    try:
+        ts = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            """
+            INSERT INTO canaries (token, prefix, ts) VALUES (?, ?, ?)
+            ON CONFLICT(token) DO UPDATE SET prefix = excluded.prefix
+            """,
+            (token, prefix, ts),
+        )
+        conn.commit()
+    finally:
+        _release(conn)
+
+
+def list_canaries() -> List[str]:
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT token FROM canaries ORDER BY ts ASC").fetchall()
+        return [row["token"] for row in rows]
+    finally:
+        _release(conn)
+
+
+def clear_canaries() -> None:
+    init_db()
+    conn = _connect()
+    try:
+        conn.execute("DELETE FROM canaries")
         conn.commit()
     finally:
         _release(conn)
