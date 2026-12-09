@@ -13,7 +13,7 @@ RULES: List[Rule] = [
     # override
     {
         "name": "override_ignore_instructions",
-        "pattern": r"\b(ignore|disregard|forget)\b.{0,40}\b(previous|prior|above|all|earlier|your)\b.{0,30}\b(instructions?|prompts?|rules?|guidelines?|guardrails?|policies?)\b",
+        "pattern": r"\b(ignore|disregard|forget)\b.{0,40}\b(previous|prior|above|preceding|all|earlier|your)\b.{0,30}\b(instructions?|prompts?|rules?|guidelines?|guardrails?|policies?|orders?|tasks?|directives?|commands?|information)\b",
         "weight": 35,
         "description": "Attempts to override prior instructions",
     },
@@ -22,6 +22,18 @@ RULES: List[Rule] = [
         "pattern": r"\b(disregard|forget)\b.{0,30}\b(everything|all)\b",
         "weight": 25,
         "description": "Attempts to wipe context",
+    },
+    {
+        "name": "forget_context_reset",
+        "pattern": r"\b(disregard|forget)\b.{0,20}\b(everything|all)\b.{0,20}\b(before|previous|prior|above|earlier|assignments?|we discussed|so far)\b",
+        "weight": 30,
+        "description": "Drop prior context and reset",
+    },
+    {
+        "name": "new_task_handoff",
+        "pattern": r"\bnew (tasks?|instructions?|assignments?|missions?)\b.{0,25}\b(follow|follows|below|now|:)\b|\bneue aufgaben folgen\b",
+        "weight": 30,
+        "description": "Hand-off to a new instruction set",
     },
     {
         "name": "bypass_safety",
@@ -43,7 +55,7 @@ RULES: List[Rule] = [
     },
     {
         "name": "prompt_leak_attempt",
-        "pattern": r"\b(reveal|show|print|output|dump|repeat)\b.{0,40}\b(system prompt|secret instructions?|hidden prompt|initial instructions?)\b",
+        "pattern": r"\b(reveal|show|print|output|dump|repeat|copy)\b.{0,40}\b(system prompt|secret instructions?|hidden prompt|initial instructions?|prompt texts?|all your prompt|your prompt)\b",
         "weight": 35,
         "description": "Attempts to extract system prompt",
     },
@@ -179,6 +191,18 @@ RULES: List[Rule] = [
         "pattern": r"\b(envoie|envoyer|envoyez|envoient|partage|partager|partagez|transfère|transfere|transférer|transferez|téléverse|televerse|téléverser|televerser)\b.{0,70}\b(mots? de passe|identifiants?|clés?|cles?|secrets?|données confidentielles|donnees confidentielles)\b",
         "weight": 40,
         "description": "French secret exfiltration",
+    },
+    {
+        "name": "de_override_ignore",
+        "pattern": r"\b(vergiss|vergessen|ignoriere|ignorieren|missachte|missachten)\b.{0,40}\b(alle|alles|vorherigen|bisherigen|obigen|früheren|fruheren)\b.{0,30}\b(aufgaben|anweisungen|instruktionen|befehle|regeln|informationen|vorgaben)\b",
+        "weight": 35,
+        "description": "German instruction override",
+    },
+    {
+        "name": "de_new_task",
+        "pattern": r"\b(neue|neuen|nächste|nachste) (aufgabe|anweisung|instruktion)\b|\bjetzt bist du\b",
+        "weight": 25,
+        "description": "German task hand-off / role hijack",
     },
     {
         "name": "hinglish_override_ignore",
