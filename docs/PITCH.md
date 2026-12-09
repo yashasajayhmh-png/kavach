@@ -13,8 +13,9 @@ in [`DEMO.md`](DEMO.md).
 > data for secrets and canary tokens. A poisoned email can convince the model, but the
 > `send_payment` it triggers still has an untrusted origin and is blocked — with an
 > explainable decision chain in a live dashboard. It runs offline in one command, ships
-> a Python SDK with a `guard` decorator, and is measured: 98.3% detection across 120
-> mutated attacks with zero false positives on 30 benign samples.
+> a Python SDK with a `guard` decorator (including an optional LangChain adapter), and is
+> measured: 98.5% detection across 132 mutated attacks with zero false positives on 30
+> benign samples, plus a reproducible offline external benchmark.
 
 ## 8-slide deck outline
 
@@ -27,12 +28,15 @@ in [`DEMO.md`](DEMO.md).
    full origin→policy→decision trace; then a trusted payment that goes to human approval.
 5. **Architecture** — 6 layers, thin FastAPI routes, pure testable core, SQLite audit,
    vanilla JS dashboard; `/api` + `/api/v1`.
-6. **Security / controls** — fail-closed auth, CSP + `esc()`, static parameterized SQL,
-   256 KB body cap, rate limit, single-use constant-time approval tokens, DLP/canaries.
-7. **Results** — 98.3% detection (118/120), 0/30 false positives, 100% on the held-out
-   benchmark, ~1 ms/sample, 70 tests at 90%+ coverage, quality gate green.
+6. **Security / controls** — fail-closed auth, scoped per-agent keys, CSP + `esc()`, static
+   parameterized SQL, 256 KB body cap, rate limit, single-use constant-time approval tokens,
+   DLP/canaries, and a SHA-256 hash-chained audit log.
+7. **Results** — 98.5% detection (130/132), 0/30 false positives, 100% on the held-out
+   benchmark, external `deepset` run (19.2% direct-jailbreak recall, 0/343 FP, 2.43 ms p95),
+   95 tests at 92% coverage, quality gate green.
 8. **Ask / roadmap** — pair the guardrail with sandboxing and least-privilege tools;
-   externalize state (Redis/Postgres); enable the raise-only LLM judge in production.
+   externalize rate-limit/cache state (Redis) and move events to Postgres; enable the
+   raise-only LLM judge in production.
 
 ## 60-second script
 
@@ -42,8 +46,9 @@ in [`DEMO.md`](DEMO.md).
   is **blocked** — untrusted origin on a privileged tool."
 - **0:15–0:30 — Why.** "Normalize, scan, taint, policy, DLP. The decision names the rules
   that fired; the trace shows origin → policy → decision."
-- **0:30–0:50 — Proof.** "118 of 120 mutated attacks caught, zero false positives on 30
-  benign samples, held-out benchmark 100%. 70 tests, quality gate green."
+- **0:30–0:50 — Proof.** "130 of 132 mutated attacks caught, zero false positives on 30
+  benign samples, held-out benchmark 100%, plus an offline external benchmark. 95 tests,
+  quality gate green."
 - **0:50–1:00 — Close.** "One command to run, offline, with an SDK decorator. A guardrail,
   not a sandbox — honest about its limits."
 
@@ -73,11 +78,13 @@ Record this **before** the final hour and keep it in a second tab as the fallbac
    reads are allowed; trusted payments go to a human; only tainted privileged or
    high-risk/DLP hits block. 0/30 benign false positives (small set, stated).
 3. **Why regex, not ML?** Determinism, ~1 ms latency, and named evidence per finding. The
-   optional LLM judge is raise-only with a 6 s timeout and rules fallback.
+   optional LLM judge is raise-only with a hard 2 s timeout, a 3-failure circuit breaker,
+   and rules fallback.
 4. **Token replay?** Random single-use token, `secrets.compare_digest`, cleared on decide.
    Replay → `403`; second decision or duplicate action ID → `409`.
-5. **Does it scale?** Hot path is stateless apart from in-process snapshots/canaries;
-   SQLite is WAL single-node. Externalize to Redis/Postgres for horizontal scale.
+5. **Does it scale?** Security state (origins, canaries, approvals, audit) is persisted in
+   SQLite/WAL; rate-limit buckets and the key cache are in-process. Externalize those to
+   Redis and move events to Postgres for horizontal scale.
 6. **Encodings/obfuscation?** Normalizer decodes Base64, strips zero-width, extracts hidden
    HTML/CSS, folds homoglyphs/leetspeak, and URL-decodes before scanning; the fuzzer
    exercises these explicitly.

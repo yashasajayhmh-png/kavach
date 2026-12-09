@@ -36,16 +36,16 @@ The dashboard reads the same audit data (`/metrics`, `/events`, `/trace/{action_
 
 | Layer | Files | Responsibility |
 | --- | --- | --- |
-| HTTP / auth | `app/main.py` | Routes, `/api` + `/api/v1` aliases, API-key auth, request IDs, rate limit, 256 KB body limit, error envelope |
+| HTTP / auth | `app/main.py`, `app/auth.py` | Routes, `/api` + `/api/v1` aliases, fail-closed API-key auth, scoped per-agent keys (PBKDF2), request IDs, rate limit, 256 KB body limit, error envelope |
 | Normalizer | `app/normalizer.py` | NFKC, homoglyph and leet folding, zero-width removal, hidden comment/CSS extraction, Base64 decode, suspicious URL detection |
-| Scanner | `app/rules.py`, `app/scanner.py` | Weighted rules (English, Spanish, French, Hinglish), optional LLM judge, capped 0–100 score, deduped findings |
-| LLM judge | `app/llm_judge.py` | Optional Anthropic/Gemini classifier; can only raise a rule score; errors fall back to rules |
-| Taint | `app/taint.py` | Trusted/untrusted provenance per item; unknown origins are treated as tainted |
+| Scanner | `app/rules.py`, `app/scanner.py` | Weighted rules (English, Spanish, French, German, Hinglish), optional LLM judge, capped 0–100 score, deduped findings |
+| LLM judge | `app/llm_judge.py` | Optional Anthropic/Gemini classifier; hard 2 s timeout, circuit breaker (3 failures / 30 s), structured fallback logs; can only raise a rule score |
+| Taint | `app/taint.py` | Trusted/untrusted provenance per item; unknown origins are treated as tainted; write-through to SQLite |
 | Risk | `app/risk.py` | Per-tool base risk, payment limits, recursive domain checks, taint bump, task mismatch |
 | Policy | `app/policy.py`, `policy.yaml` | Validated YAML policy; maps risk + taint to `allow` / `require_approval` / `block` |
-| DLP | `app/dlp.py` | Canary registry, secret/PII regexes, Luhn card validation, multi-view decoding |
-| Firewall | `app/firewall.py` | Orchestrates ingest/action/approval; persists approvals; records origin snapshots and duplicate action IDs |
-| Audit | `app/audit.py` | SQLite WAL store with thread-local connections; events, approvals, action IDs |
+| DLP | `app/dlp.py` | Persisted canary registry, secret/PII regexes, Luhn card validation, multi-view decoding |
+| Firewall | `app/firewall.py` | Orchestrates ingest/action/approval; persists approvals, origin snapshots, and duplicate action IDs; tags events with `agent_id` |
+| Audit | `app/audit.py` | SQLite WAL store with thread-local connections; hash-chained events, approvals, action IDs, origins, canaries, agents |
 | Scenarios | `app/scenarios.py` | Five built-in attack/benign demos used by the dashboard |
 | SDK | `sdk/agentshield_client.py` | Sync client, `guard` decorator, typed errors (`BlockedError`, `ApprovalRequired`) |
 | Dashboard | `static/index.html` | Vanilla JS UI: metrics, scenarios, scanner, approvals, events, SVG traces; light/dark; 375 px safe |
@@ -96,11 +96,14 @@ The response includes the rules that fired, e.g. `taint_privileged_block`, `dlp_
 
 | Table | Purpose |
 | --- | --- |
-| `events` | Append-only audit: `ingest`, `action_check`, `action_approval`, `outbound_leak`, `canary_issued`; indexed by `(kind, id)` |
+| `events` | Append-only, SHA-256 hash-chained audit: `ingest`, `action_check`, `action_approval`, `outbound_leak`, `canary_issued`; indexed by `(kind, id)`; stores `prev_hash` + `hash` |
 | `approvals` | Persistent HITL records: action, decision, task, status, note, token |
 | `action_ids` | Duplicate/replay guard; a reused action ID returns `409` |
+| `origins` | Persisted provenance + origin snapshot JSON so taint survives a restart |
+| `canaries` | Issued canary tokens so leak detection survives a restart |
+| `agents` | Scoped agent keys: `id`, `name`, `scopes`, `key_lookup`, PBKDF2 `key_hash`, `disabled` |
 
-Origin snapshots (source, trust, score, verdict, top findings) are kept in process memory and embedded into each `action_check` event so `/trace` can explain old decisions.
+Origin snapshots (source, trust, score, verdict, top findings) are written through to the `origins` table and embedded into each `action_check` event so `/trace` can explain old decisions. On startup the migration backfills `prev_hash`/`hash` for legacy rows and rehydrates the taint tracker and canary registry.
 
 ## Observability
 
@@ -110,19 +113,19 @@ Origin snapshots (source, trust, score, verdict, top findings) are kept in proce
 
 ## Scaling and limitations
 
-- Origin snapshots and canary tokens are in-process; use one worker or externalize them before scaling horizontally.
+- Durable security state (origins, canaries, approvals, hash-chained events, agent keys) lives in SQLite, so a single-node restart does not drop taint. Rate-limit buckets and the key-verification cache remain in-process; externalize them before scaling horizontally.
 - SQLite is a single-node store; move to Postgres for multi-tenant or high-write deployments.
-- Regexes are English-centric; multilingual rules are a starting point. Enable the LLM judge or add domain rules for production.
+- Regexes are English-centric with basic Spanish/French/German/Hinglish coverage; enable the LLM judge or add domain rules for production. The external benchmark quantifies the gap (19.2% direct-jailbreak recall versus 100% in-domain).
 - This is a guardrail, not a sandbox: pair it with OS/network isolation and least-privilege tool credentials.
 
 ## Quality gates
 
-- `pytest -q --cov=app --cov=sdk --cov-fail-under=85` — 68 tests, 90.8% line coverage.
+- `pytest -q --cov=app --cov=sdk --cov-fail-under=85` — 95 tests, 92% line coverage.
 - `ruff check` and `ruff format --check app sdk`.
 - `mypy app sdk` (light config, `ignore_missing_imports`).
 - `python scripts/quality_gate.py` — one command for tests, coverage, lint, types, bandit, secret scan, repo size, and `pip-audit` (CI runs this).
-- `python scripts/fuzz.py` — 120 mutated attacks, 30 benign; exits non-zero under 80% detection or on any false positive.
-- `python scripts/benchmark.py` — 100% detection, 0 false positives on original and held-out sets.
+- `python scripts/fuzz.py` — 132 mutated attacks, 30 benign; exits non-zero under 80% detection or on any false positive.
+- `python scripts/benchmark.py` — built-in original/held-out sets plus the vendored `deepset/prompt-injections` corpus, fully offline.
 
 ## Extending
 

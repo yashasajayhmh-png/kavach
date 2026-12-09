@@ -63,7 +63,7 @@ curl -s -X POST http://127.0.0.1:8000/api/v1/action -H "Content-Type: applicatio
 
 ### 2:10–2:40 — Honest numbers
 
-> "120 mutated attacks across leetspeak, homoglyphs, zero-width splits, Base64, hidden HTML, casing, polite paraphrase, Spanish, and French: 98.3% detected, zero false positives on 30 benign samples. A separate held-out benchmark is 100% detection with zero false positives. The dashboard itself handles 401s, empty states, and 375 px."
+> "132 mutated attacks across leetspeak, homoglyphs, zero-width splits, Base64, hidden HTML, casing, polite paraphrase, Spanish, French, and Hinglish: 98.5% detected, zero false positives on 30 benign samples. A separate held-out benchmark is 100% detection with zero false positives. We also run an offline external benchmark on `deepset/prompt-injections` and report the real out-of-distribution number — 19.2% recall on direct jailbreaks with zero false positives. The dashboard itself handles 401s, empty states, and 375 px."
 
 Show the fuzz table in `docs/fuzz_report.md` and run `python scripts/fuzz.py` if time allows (it exits non-zero below 80% detection or on any false positive).
 
@@ -82,17 +82,18 @@ Stop the server and delete the demo DB if you used one.
 > We separate outcomes: `allow`, `require_approval`, and `block`. Benign reads are allowed; trusted payments under the limit go to a human with a one-time token; only tainted privileged actions or high-risk/DLP hits are blocked. Our 30-sample benign set and both benchmark sets have zero false positives, though that is a small sample and we say so.
 
 **3. Why regex instead of an ML classifier?**
-> Determinism, latency (≈1 ms/sample), and explainability: each finding names the rule and evidence, which the trace shows. Regex is English-centric, so we added Spanish/French/Hinglish rules and an optional LLM judge that can raise but never lower the rule score. The judge is the recommended production upgrade, not a dependency.
+> Determinism, latency (≈1 ms/sample), and explainability: each finding names the rule and evidence, which the trace shows. Regex is English-centric, so we added Spanish/French/German/Hinglish rules and an optional LLM judge that can raise but never lower the rule score. The judge is the recommended production upgrade, not a dependency.
 
 **4. How do you prevent approval-token replay?**
 > `/action` generates a random token, stores it with the pending approval, and returns it once. `/approve` requires it, compares with `secrets.compare_digest`, then clears it and flips the status. Replays get `403`; a second decision on a non-pending record gets `409`. `/approvals` never lists tokens.
 
 **5. Does it scale, and what about multi-worker deployments?**
-> The hot path is stateless apart from in-process origin snapshots and canaries; SQLite is WAL with thread-local connections and a busy timeout. That is intentionally single-node for a hackathon. For horizontal scale, externalize snapshots/canaries (Redis) and move events/approvals to Postgres; request IDs, rate limiting, and the API contract stay the same. Also pair it with real sandboxing and least-privilege tool credentials — this is a guardrail, not a sandbox.
+> Origin snapshots, canaries, approvals, agent keys, and hash-chained events are persisted in SQLite/WAL, so a restart preserves taint. Rate-limit buckets and the key-verification cache are in-process, which is intentionally single-node for a hackathon. For horizontal scale, externalize those to Redis and move events/approvals to Postgres; request IDs, rate limiting, and the API contract stay the same. Also pair it with real sandboxing and least-privilege tool credentials — this is a guardrail, not a sandbox.
 
 ## Backup answers
 
 - **Why not only DLP?** DLP catches secrets leaving; it does not catch a poisoned instruction causing a destructive-but-clean action. Taint + policy covers that.
-- **What happens if the LLM judge is down?** `judge_text` swallows errors and returns `None`; scoring falls back to rules and still fails closed for tainted privileged actions.
-- **What if the API key is missing?** API routes return `503`; health is exempt. `AGENTSHIELD_DEV=1` is the explicit local-dev escape hatch.
-- **Where are the tests?** `tests/` has 68 tests covering rules, multilingual cases, API compatibility, auth, security headers, rate limiting, approvals, trace, metrics, sanitize, SDK guards, and audit persistence.
+- **What happens if the LLM judge is down or slow?** A hard 2 s deadline and a 3-failure circuit breaker (30 s cooldown) stop the call; a structured `llm_judge_fallback` log is emitted, scoring falls back to rules, and tainted privileged actions still fail closed.
+- **What if the API key is missing?** API routes return `503`; health is exempt. `AGENTSHIELD_DEV=1` is the explicit local-dev escape hatch. Scoped per-agent keys can be issued with `POST /api/v1/agents`.
+- **How do you know the audit log wasn't edited?** Events are SHA-256 hash-chained (`prev_hash` + `hash`); `GET /api/v1/audit/verify` recomputes the chain and returns `first_bad_id`.
+- **Where are the tests?** `tests/` has 95 tests covering rules, multilingual cases (including Hinglish), API compatibility, scoped auth, security headers, rate limiting, approvals, trace, metrics, sanitize, SDK guards, LangChain adapter, audit hash chain, persistence, and LLM-judge resilience.

@@ -60,17 +60,27 @@ Source: `hackathon-builder` + `hackathon-judge` (evidence-only). Triage: accepte
 - [accepted] Misleading blank demo GIF → removed from README.
 - [reviewed, no change] `security_audit.py` 15 medium `innerHTML` warnings: all are static templates or `esc()`-escaped interpolation; CSP added. Documented in `SECURITY.md`.
 
+## Review log (Steps 17–23: close the 76/100 gaps)
+Source: Claude `/hackathon-judge` re-read of the 76/100 review. Each gap has code + tests + a green gate.
+- [accepted] Taint/canary/origin state died on restart → SQLite write-through + rehydration (`tests/test_persistence.py`).
+- [accepted] One shared key, no roles → scoped `ask_…` agent keys with PBKDF2 hashes and `agent_id` in audit (`tests/test_agents.py`).
+- [accepted] LLM judge had no timeout/breaker → hard 2 s deadline + 3-failure breaker + structured fallback logs (`tests/test_llm_judge_resilience.py`).
+- [accepted] Audit was mutable → SHA-256 hash chain + `GET /api/v1/audit/verify` (`tests/test_audit_chain.py`).
+- [accepted] No external benchmark → offline `deepset/prompt-injections` mode + `docs/benchmark.md` (`tests/test_benchmark_external.py`).
+- [accepted] No framework adapter → optional LangChain `LangChainGuard` example + tests (`examples/langchain_guard.py`, `tests/test_langchain_adapter.py`).
+- [accepted] Multilingual fuzz claim untested → Hinglish mutator 12/12 + tests (`scripts/fuzz.py`, `tests/test_fuzz_hinglish.py`).
+
 ## Test status
-- Last pytest result: **68 passed, 1 warning** (Starlette TestClient httpx deprecation), **90.81%** coverage. Command: `python scripts/quality_gate.py` (pytest `--cov-fail-under=85`).
+- Last pytest result: **95 passed, 1 warning** (Starlette TestClient httpx deprecation), **92%** coverage. Command: `python scripts/quality_gate.py` (pytest `--cov-fail-under=85`).
 - Quality gate: **GREEN** — pytest, ruff check, ruff format, mypy, bandit, `security_audit.py`, `secret_scan.py`, `check_size.py`, `pip-audit`.
-- Fuzz: 118/120 detected (98.3%), 0/30 false positives (`scripts/fuzz.py`, `docs/fuzz_report.md`).
-- Benchmark: Original 10/10, Held-out 15/15, 0 false positives (`scripts/benchmark.py`).
+- Fuzz: 130/132 detected (98.5%), 0/30 false positives; Hinglish template 12/12 (`scripts/fuzz.py`, `docs/fuzz_report.md`).
+- Benchmark: Original 10/10, Held-out 15/15, external `deepset/prompt-injections` 39/203 (19.2%) with 0/343 false positives, p95 2.43 ms (`scripts/benchmark.py`, `docs/benchmark.md`).
 - Demo: 5/5 scenarios PASS (`scripts/demo.py`).
-- Size: 0.266 MB (limit 8 MB).
+- Size: tracked working tree well under the 8 MB limit (dataset ~80 KB).
 - Note: `secret_scan.py --history` still reports 3 historical placeholder matches from earlier commits; not live secrets (documented in `SECURITY.md`).
 
 ## Open issues
 - Docker CLI, Podman, nerdctl, and Vercel CLI are not installed here; Docker/Vercel validation is static (config + Dockerfile review), not a live build/deploy.
-- Single-node state (SQLite, in-process origin/canary/rate-limit state); externalize to Postgres/Redis for horizontal scale. Vercel `/tmp` is per-instance/ephemeral.
-- Detection is English-centric with basic Spanish/French/Hinglish coverage; optional LLM judge is the production upgrade.
+- Single-node state: security state is persisted in SQLite, but rate-limit buckets and the key-verification cache are in-process; externalize to Postgres/Redis for horizontal scale. Vercel `/tmp` is per-instance/ephemeral.
+- Detection is English-centric with basic Spanish/French/German/Hinglish coverage; the external benchmark shows 19.2% on out-of-distribution direct jailbreaks. The optional LLM judge is the production upgrade.
 - `firebase.json` / `.firebaserc` exist untracked and were intentionally left untouched.

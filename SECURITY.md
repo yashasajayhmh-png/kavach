@@ -20,7 +20,8 @@ real systems; the bundled scenarios and mock agents are sandboxed demos only.
   through agent output or action parameters.
 - **Auditability** — every ingest, decision, and approval is recorded so a reviewer
   can reconstruct *why* an action was allowed or blocked.
-- **Operator credentials** — the `X-API-Key` and one-time approval tokens.
+- **Operator credentials** — the legacy `X-API-Key`, scoped per-agent keys, and one-time approval tokens.
+- **Audit integrity** — the event hash chain must reveal tampering, and provenance/canary state must survive a restart.
 
 ## Entry points (untrusted data)
 
@@ -35,6 +36,8 @@ All routes are mounted under both `/api` and `/api/v1` (`app/main.py:442-443`).
 | `POST /approve/{id}` | approval token | constant-time compare, single use |
 | `POST /canary`, `POST /dlp/scan` | text | canary registry + outbound DLP |
 | `GET /events`, `/trace`, `/metrics` | query params | clamped pagination, read-only |
+| `POST /agents`, `GET /agents`, `DELETE /agents/{id}` | agent id/scopes | admin scope required; raw key returned once; PBKDF2 hash at rest |
+| `GET /audit/verify` | none | recompute SHA-256 chain; reports `first_bad_id` |
 
 Health (`/api/health`, `/api/v1/health`) is deliberately unauthenticated and
 rate-limit-exempt so a platform can probe it (`app/main.py:141`, `266-281`).
@@ -65,11 +68,23 @@ the action still carries an untrusted origin and is blocked.
 | 8 | Missing operator key | fail closed: API routes return `503` with no key unless explicit `AGENTSHIELD_DEV=1` | `app/main.py:199-209`; `tests/test_security.py::test_api_key_required_when_configured` |
 | 9 | Header/transport hardening | `nosniff`, `DENY` framing, `no-referrer`, HSTS, COOP, CSP with `frame-ancestors 'none'` | `app/main.py:176-196`; header test above |
 | 10 | Nested/proxied parameter bypass | recursive param scan catches a hostile URL inside nested lists/dicts | `app/risk.py`; `tests/test_security.py::test_recursive_param_bypass_blocked_or_approval` |
+| 11 | Over-broad agent key | per-agent keys carry explicit scopes; out-of-scope route returns `403`; revoked key returns `401` | `app/auth.py`, `app/main.py`; `tests/test_agents.py::test_scoped_agent_key_is_enforced`, `::test_revoked_and_duplicate_agents` |
+| 12 | Audit tampering | SHA-256 hash chain over `prev_hash` + row; `/audit/verify` reports the first altered row | `app/audit.py` (`verify_chain`); `tests/test_audit_chain.py::test_tampered_payload_is_detected` |
+| 13 | Restart erases taint | provenance, origin snapshots, and canaries are written through to SQLite and rehydrated on startup | `app/taint.py`, `app/dlp.py`, `app/firewall.py`; `tests/test_persistence.py` |
+| 14 | Slow/hanging LLM judge | hard 2 s timeout, 3-failure circuit breaker with 30 s cooldown, structured fallback log; rules always decide | `app/llm_judge.py`; `tests/test_llm_judge_resilience.py` |
 
 ## Additional controls
 
-- **External calls have timeouts** — the optional LLM judge uses `httpx.Client(timeout=6.0)`
-  (`app/llm_judge.py:65,84`) and any error falls back to rules; it can never lower a score.
+- **External calls have hard timeouts** — the optional LLM judge runs behind a 2 s wall-clock
+  deadline (`LLM_TIMEOUT`), a 3-failure circuit breaker with a 30 s cooldown (`LLM_BREAKER_COOLDOWN`),
+  and structured `llm_judge_fallback` logs in `app/llm_judge.py`. Any error falls back to rules;
+  it can never lower a score.
+- **Scoped credentials at rest** — `POST /api/v1/agents` returns a raw `ask_…` key once and stores
+  only a SHA-256 lookup digest plus a PBKDF2-SHA256 hash; the verification cache is process-local
+  and cleared on revocation (`app/auth.py`, `app/audit.py`).
+- **Tamper-evident audit** — each event is chained with `prev_hash` and a SHA-256 `hash`;
+  `GET /api/v1/audit/verify` walks the chain and returns the first bad event ID
+  (`app/audit.py::verify_chain`). Legacy databases are migrated and backfilled.
 - **Specific exception handling** — no bare `except`; SQLite cleanup catches `sqlite3.Error`,
   Base64 decoding catches `ValueError` (`app/audit.py`, `app/dlp.py`).
 - **No `eval`/`exec`, no `shell=True`, no CORS `*`, debug off** — verified by
@@ -95,10 +110,16 @@ the action still carries an untrusted origin and is blocked.
 - **This is a guardrail, not a sandbox.** It does not isolate the agent process, OS
   permissions, or network egress. Pair it with least-privilege tool credentials and
   network controls.
-- **Single-node state.** Origin snapshots, canaries, and rate-limit buckets are in
-  process memory; SQLite is a single-node store. Externalize to Redis/Postgres before
-  scaling horizontally. On Vercel the DB lives in `/tmp` and is per-instance/ephemeral.
-- **The LLM judge is optional and remote.** It is an extra signal, not a dependency.
+- **Single-node state.** Origin snapshots, canaries, approvals, agent keys, and hash-chained
+  events are persisted in SQLite, so a restart does not drop taint. Rate-limit buckets and the
+  key-verification cache are still in process memory. SQLite is a single-node store; externalize
+  to Redis/Postgres before scaling horizontally. On Vercel the DB lives in `/tmp` and is
+  per-instance/ephemeral.
+- **The LLM judge is optional and remote.** It is an extra signal, not a dependency; it has a
+  hard timeout and circuit breaker.
+- **The external benchmark is out-of-distribution.** On `deepset/prompt-injections` (mostly
+  direct role-play jailbreaks) the rule layer detects 39/203 (19.2%) with 0/343 false positives.
+  That is evidence of the limits, not a claim of general-purpose jailbreak coverage.
 
 ## Release gate (pre-submit)
 
